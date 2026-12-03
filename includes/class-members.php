@@ -420,7 +420,7 @@ final class My_IAPSNJ_Members {
     }
 
     /** The contact carries one of these tags (0 ids = never). */
-    private static function has_tag_sql( array $tag_ids ): string {
+    public static function has_tag_sql( array $tag_ids ): string {
         global $wpdb;
         $tag_ids = array_values( array_filter( array_map( 'intval', $tag_ids ) ) );
         if ( ! $tag_ids ) {
@@ -457,6 +457,44 @@ final class My_IAPSNJ_Members {
             self::$tag_map[ (string) $r['slug'] ] = (int) $r['id'];
         }
         return self::$tag_map;
+    }
+
+    /**
+     * Id of the "card sent" tag of a year; 0 when no contact has been given
+     * it yet (the tag is created on first use). Read-only.
+     */
+    public static function card_tag_id( int $year ): int {
+        global $wpdb;
+        $t = self::tables();
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        return (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$t['tags']} WHERE slug = %s LIMIT 1", My_IAPSNJ_Schema::card_tag_slug( $year ) ) );
+    }
+
+    /**
+     * Which of these contacts carry the tag.
+     *
+     * @param int[] $ids
+     * @return array<int,true> contact id => true
+     */
+    public static function ids_with_tag( array $ids, int $tag_id ): array {
+        global $wpdb;
+        $ids = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+        if ( ! $ids || $tag_id <= 0 ) {
+            return [];
+        }
+        $t   = self::tables();
+        $out = [];
+        foreach ( array_chunk( $ids, 500 ) as $chunk ) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $found = $wpdb->get_col( $wpdb->prepare(
+                "SELECT subscriber_id FROM {$t['pivot']} WHERE object_type = %s AND object_id = %d AND subscriber_id IN (" . implode( ', ', array_fill( 0, count( $chunk ), '%d' ) ) . ')',
+                array_merge( [ self::TAG_OBJECT_TYPE, $tag_id ], $chunk )
+            ) );
+            foreach ( (array) $found as $id ) {
+                $out[ (int) $id ] = true;
+            }
+        }
+        return $out;
     }
 
     private static function tag_id( string $slug ): int {

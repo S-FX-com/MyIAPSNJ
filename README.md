@@ -207,7 +207,7 @@ string kept.
 | Membership | Notes Search | `my-iapsnj-notes-search` | FluentCRM notes search with inline tagging |
 | Reports | Members | `my-iapsnj-member-reports` | **All current members** (Lifetime / Honorary and everyone whose term has not passed, including those ending Dec 31), **Renewed for YYYY** (paid through Dec 31 of the renewal year or later; 2027 in the 2026 renewal season) and **Not yet renewed**, each with its count; the Renewal column tells them apart. Filters: renewal year, expiration and join date ranges, member types, hide members without a mailing address. **Export CSV** and **Generate Labels** (Avery 5160 PDF) |
 | Reports | Lifetime Members | `my-iapsnj-lifetime-reports` | the same report for Lifetime members only (no renewal, no expiration), with CSV and labels |
-| Reports | Freshly Paid | `my-iapsnj-freshly-paid` | members who paid in the last 7, 15 or 30 days; **Generate Labels** (Avery 5160 PDF); **Export CSV** (`freshlypaid-YYYYMMDDHHMM.csv`: First Name, Last Name, Street Address, City, State, Zip) for a label mail merge |
+| Reports | Freshly Paid | `my-iapsnj-freshly-paid` | members who paid in the last 7, 15 or 30 days; **Mark selected as card sent** (tag `YYYYcards`) with a Card filter; **Generate Labels** (Avery 5160 PDF); **Export CSV** (`freshlypaid-YYYYMMDDHHMM.csv`: First Name, Last Name, Street Address, City, State, Zip) for a label mail merge |
 | Settings | Emails | `my-iapsnj-emails` | emails to the member (FluentCart's, our Welcome / Renewal), to the President and the Membership Committee; email design |
 | Settings | Shortcodes | `my-iapsnj-shortcodes` | every shortcode with options and copy-ready examples |
 | Settings | Config | `my-iapsnj-config` | **Roles** (WordPress role per member type, role when expired), **Product Mapping** (FluentCart variation → member type; checkout links), **Membership Terms** (renewal season, renewal product per type, Join page URL) |
@@ -241,6 +241,19 @@ name and address come from the FluentCRM contact. The window starts at midnight
 a US address. Members without a complete street, city and zip are flagged and
 still exported. **Generate Labels** (4.42) prints the same members on an
 Avery 5160 sheet (`wp_ajax_my_iapsnj_freshly_paid_labels`).
+
+**Card sent** (4.43): tick members and press *Mark selected as card sent* to
+add the tag `YYYYcards` (the current year, e.g. `2026cards`, titled "2026
+Cards"; created on first use, or an existing tag with that slug is used) to
+their FluentCRM contacts, so the mailing of membership cards can be tracked.
+Only members on the list being viewed can be tagged, and the screen never
+removes the tag (do that in FluentCRM). The Card column and the *Card sent /
+Card not sent* filter read the tag; the CSV and the labels follow the filter.
+The same Card column and filter are on Reports → Members and Lifetime Members
+(CSV gains a Card column), so *Renewed for 2027* can be narrowed to who has
+not had a card yet. The tag changes every Jan 1 (new year, new tag), so card
+status starts over each year. The write is
+`wp_ajax_my_iapsnj_freshly_paid_tag_cards` (nonce + `manage_options`).
 
 ### Reports → Members and Lifetime Members (4.41)
 

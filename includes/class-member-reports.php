@@ -88,7 +88,7 @@ final class My_IAPSNJ_Member_Reports {
      * Validate the request (every value against a whitelist).
      *
      * @param array<string,mixed> $src usually $_GET
-     * @return array{report:string,view:string,year:int,types:string[],exp_from:string,exp_to:string,join_from:string,join_to:string,address:bool}
+     * @return array{report:string,view:string,year:int,types:string[],exp_from:string,exp_to:string,join_from:string,join_to:string,address:bool,card:string}
      */
     public static function args( string $report, array $src ): array {
         $report = $report === self::REPORT_LIFETIME ? self::REPORT_LIFETIME : self::REPORT_MEMBERS;
@@ -126,6 +126,7 @@ final class My_IAPSNJ_Member_Reports {
             'join_from' => self::ymd_arg( $get( 'join_from' ) ),
             'join_to'   => self::ymd_arg( $get( 'join_to' ) ),
             'address'   => $get( 'address' ) === '1',
+            'card'      => in_array( $get( 'card' ), [ 'sent', 'not_sent' ], true ) ? $get( 'card' ) : '',
         ];
     }
 
@@ -143,7 +144,7 @@ final class My_IAPSNJ_Member_Reports {
     private static function request(): array {
         $out = [];
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only report filters
-        foreach ( [ 'view', 'year', 'exp_from', 'exp_to', 'join_from', 'join_to', 'address' ] as $key ) {
+        foreach ( [ 'view', 'year', 'exp_from', 'exp_to', 'join_from', 'join_to', 'address', 'card' ] as $key ) {
             if ( isset( $_GET[ $key ] ) && is_scalar( $_GET[ $key ] ) ) {
                 $out[ $key ] = sanitize_text_field( wp_unslash( (string) $_GET[ $key ] ) );
             }
@@ -206,6 +207,11 @@ final class My_IAPSNJ_Member_Reports {
                 );
             }
         }
+        if ( $a['card'] !== '' ) {
+            // This year's card tag (Reports → Freshly Paid marks it); no tag yet = nobody has been sent one.
+            $sent    = My_IAPSNJ_Members::has_tag_sql( [ My_IAPSNJ_Members::card_tag_id( My_IAPSNJ_Schema::card_year() ) ] );
+            $where[] = $a['card'] === 'sent' ? $sent : "NOT {$sent}";
+        }
         if ( $a['address'] ) {
             // A street and at least one of city / state / zip (a mailable address).
             $where[] = "(TRIM(COALESCE(s.address_line_1, '')) <> '' AND (TRIM(COALESCE(s.city, '')) <> '' OR TRIM(COALESCE(s.state, '')) <> '' OR TRIM(COALESCE(s.postal_code, '')) <> ''))";
@@ -266,7 +272,15 @@ final class My_IAPSNJ_Member_Reports {
             . $wpdb->prepare( 'LIMIT %d OFFSET %d', $limit, $offset ),
             ARRAY_A
         );
-        return $rows ? My_IAPSNJ_Members::enrich( $rows, true ) : [];
+        if ( ! $rows ) {
+            return [];
+        }
+        $rows = My_IAPSNJ_Members::enrich( $rows, true );
+        $sent = My_IAPSNJ_Members::ids_with_tag( array_column( $rows, 'id' ), My_IAPSNJ_Members::card_tag_id( My_IAPSNJ_Schema::card_year() ) );
+        foreach ( $rows as $i => $row ) {
+            $rows[ $i ]['card_sent'] = isset( $sent[ (int) $row['id'] ] );
+        }
+        return $rows;
     }
 
     /**
@@ -306,6 +320,7 @@ final class My_IAPSNJ_Member_Reports {
             'last_payment' => $paid_ts > 0 ? wp_date( $date_format, $paid_ts ) : '',
             'expires'      => $expires,
             'status'       => $status,
+            'card'         => ! empty( $r['card_sent'] ) ? __( 'Sent', 'my-iapsnj' ) : __( 'Not sent', 'my-iapsnj' ),
             'street'       => trim( (string) ( $r['addr_address_line_1'] ?? '' ) . ' ' . (string) ( $r['addr_address_line_2'] ?? '' ) ),
             'city'         => trim( (string) ( $r['addr_city'] ?? '' ) ),
             'state'        => My_IAPSNJ_States::code( (string) ( $r['addr_state'] ?? '' ), $country ),
@@ -343,6 +358,9 @@ final class My_IAPSNJ_Member_Reports {
         }
         if ( $a['address'] ) {
             $q['address'] = '1';
+        }
+        if ( $a['card'] !== '' ) {
+            $q['card'] = $a['card'];
         }
         return $q;
     }
@@ -427,6 +445,7 @@ final class My_IAPSNJ_Member_Reports {
             $heads[] = __( 'Expires', 'my-iapsnj' );
             $heads[] = __( 'Renewal', 'my-iapsnj' );
         }
+        $heads[] = __( 'Card', 'my-iapsnj' );
         $heads = array_merge( $heads, [ __( 'Street Address', 'my-iapsnj' ), __( 'City', 'my-iapsnj' ), __( 'State', 'my-iapsnj' ), __( 'Zip', 'my-iapsnj' ) ] );
         echo '<table class="widefat striped"><thead><tr>';
         foreach ( $heads as $head ) {
@@ -447,7 +466,8 @@ final class My_IAPSNJ_Member_Reports {
             if ( ! $lifetime ) {
                 echo '<td>' . esc_html( $p['expires'] ) . '</td><td>' . esc_html( $p['status'] ) . '</td>';
             }
-            echo '<td>' . esc_html( $p['street'] ) . '</td>'
+            echo '<td>' . esc_html( $p['card'] ) . '</td>'
+                . '<td>' . esc_html( $p['street'] ) . '</td>'
                 . '<td>' . esc_html( $p['city'] ) . '</td>'
                 . '<td>' . esc_html( $p['state'] ) . '</td>'
                 . '<td>' . esc_html( $p['zip'] ) . '</td>'
@@ -509,6 +529,17 @@ final class My_IAPSNJ_Member_Reports {
                 </p>
             <?php endif; ?>
             <p>
+                <label><?php
+                /* translators: %s: card tag slug, e.g. 2026cards */
+                echo esc_html( sprintf( __( 'Membership card (tag %s)', 'my-iapsnj' ), My_IAPSNJ_Schema::card_tag_slug( My_IAPSNJ_Schema::card_year() ) ) ); ?>
+                    <select name="card">
+                        <option value=""><?php esc_html_e( 'All', 'my-iapsnj' ); ?></option>
+                        <option value="sent"<?php selected( $a['card'], 'sent' ); ?>><?php esc_html_e( 'Sent', 'my-iapsnj' ); ?></option>
+                        <option value="not_sent"<?php selected( $a['card'], 'not_sent' ); ?>><?php esc_html_e( 'Not sent', 'my-iapsnj' ); ?></option>
+                    </select>
+                </label>
+            </p>
+            <p>
                 <label>
                     <input type="checkbox" name="address" value="1"<?php checked( $a['address'] ); ?> />
                     <?php esc_html_e( 'Hide members without a mailing address', 'my-iapsnj' ); ?>
@@ -561,6 +592,7 @@ final class My_IAPSNJ_Member_Reports {
             $h[] = __( 'Expiration Date', 'my-iapsnj' );
             $h[] = __( 'Renewal', 'my-iapsnj' );
         }
+        $h[] = __( 'Card', 'my-iapsnj' );
         return array_merge( $h, [
             __( 'Street Address', 'my-iapsnj' ),
             __( 'City', 'my-iapsnj' ),
@@ -590,7 +622,7 @@ final class My_IAPSNJ_Member_Reports {
             $cells[] = $p['expires'];
             $cells[] = $p['status'];
         }
-        $cells = array_merge( $cells, [ $p['street'], $p['city'], $p['state'] ] );
+        $cells = array_merge( $cells, [ $p['card'], $p['street'], $p['city'], $p['state'] ] );
         $cells = array_map( [ 'My_IAPSNJ_Members', 'csv_cell' ], $cells );
         $cells[] = self::csv_zip( $p['zip'] );
         return $cells;

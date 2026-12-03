@@ -21,6 +21,7 @@ final class My_IAPSNJ_Schema {
     const TAG_ABANDONED        = 'checkout-abandoned';
     const TAG_HONORARY         = 'honorary';
     const TAG_LIFETIME         = 'lifetime';
+    const TAG_CARDS_SUFFIX     = 'cards';               // 2026cards → "2026 Cards": membership card mailed (Reports → Freshly Paid)
     // Status tag: present while the membership is in good standing (paid
     // through today or later, or comped). Added on payment, removed by the
     // daily expiry job. Paid-YYYY tags are history and are never removed.
@@ -112,6 +113,30 @@ final class My_IAPSNJ_Schema {
 
     public static function paid_tag_title( int $year ): string {
         return 'Paid-' . $year;
+    }
+
+    /** Slug of the "membership card sent" tag of a year (2026cards). */
+    public static function card_tag_slug( int $year ): string {
+        return $year . self::TAG_CARDS_SUFFIX;
+    }
+
+    public static function card_tag_title( int $year ): string {
+        return $year . ' Cards';
+    }
+
+    /** The year whose card tag is in use: the current calendar year (site timezone). */
+    public static function card_year(): int {
+        return (int) wp_date( 'Y' );
+    }
+
+    /**
+     * Year encoded in a YYYYcards slug, or 0.
+     */
+    public static function year_from_card_slug( string $slug ): int {
+        if ( preg_match( '/^(\d{4})' . preg_quote( self::TAG_CARDS_SUFFIX, '/' ) . '$/', $slug, $m ) ) {
+            return (int) $m[1];
+        }
+        return 0;
     }
 
     /**
@@ -506,8 +531,9 @@ final class My_IAPSNJ_Schema {
                     continue;
                 }
                 $year    = self::year_from_paid_slug( $slug );
+                $card    = self::year_from_card_slug( $slug );
                 $statics = self::static_tags();
-                $title   = $year ? self::paid_tag_title( $year ) : ( $statics[ $slug ] ?? ucwords( str_replace( '-', ' ', $slug ) ) );
+                $title   = $year ? self::paid_tag_title( $year ) : ( $card ? self::card_tag_title( $card ) : ( $statics[ $slug ] ?? ucwords( str_replace( '-', ' ', $slug ) ) ) );
                 $create[] = [ 'slug' => $slug, 'title' => $title ];
             }
             if ( $create ) {
