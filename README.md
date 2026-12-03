@@ -124,6 +124,9 @@ Documentation: [`docs/phase1-findings.md`](docs/phase1-findings.md) ·
   who never used the website: a check, cash in person or Venmo. **Manual
   Payments**: the log of check, cash and Venmo payments. **Stripe
   Payments**: every card payment taken through the site's checkout.
+* **Reports → Members / Lifetime Members** (4.41) — all current members,
+  those renewed for next year and those not yet renewed, with CSV and
+  Avery 5160 address labels.
 * **Freshly Paid** — who paid in the last 7 / 15 / 30 days, with a CSV of
   first, last, street, city, state and zip for a label mail merge.
 * **Reports** (Membership → Overview → Reports) — applications awaiting
@@ -192,8 +195,8 @@ date of birth in every checkout form.
 
 ## Admin screens (My IAPSNJ menu, `manage_options`)
 
-The submenu is grouped under two headings, **Membership** and **Settings**
-(4.39). A page that holds several screens shows them as tabs. Slugs of the
+The submenu is grouped under three headings, **Membership**, **Reports**
+(4.41) and **Settings** (4.39). A page that holds several screens shows them as tabs. Slugs of the
 screens that existed before 4.39 redirect to their new place, with the query
 string kept.
 
@@ -201,8 +204,10 @@ string kept.
 |---|---|---|---|
 | Membership | Overview | `my-iapsnj` | **Summary** (counts, members by type, paid years, environment checklist), **Active**, **Lapsed** (grace period, expirations Preview / Apply now, data checks), **Reports** (open applications, orphan orders, aging, WP↔CRM orphans; aging threshold, go-live date) |
 | Membership | Payments | `my-iapsnj-payments` | **Record Payment** (a member paid in person, by check or by Venmo without using the website), **Open Invoices** (unpaid "Pay by Check" orders: batch mark paid with check numbers and a deposit date), **Manual Payments** (the log of every check, cash and Venmo payment, searchable by member, check number or reference), **Stripe Payments** (every card payment taken through the site's checkout, with filters) |
-| Membership | Freshly Paid | `my-iapsnj-freshly-paid` | members who paid in the last 7, 15 or 30 days; **Export CSV** (`freshlypaid-YYYYMMDDHHMM.csv`: First Name, Last Name, Street Address, City, State, Zip) for a label mail merge |
 | Membership | Notes Search | `my-iapsnj-notes-search` | FluentCRM notes search with inline tagging |
+| Reports | Members | `my-iapsnj-member-reports` | **All current members** (Lifetime / Honorary and everyone whose term has not passed, including those ending Dec 31), **Renewed for YYYY** (paid through Dec 31 of the renewal year or later; 2027 in the 2026 renewal season) and **Not yet renewed**, each with its count; the Renewal column tells them apart. Filters: renewal year, expiration and join date ranges, member types, hide members without a mailing address. **Export CSV** and **Generate Labels** (Avery 5160 PDF) |
+| Reports | Lifetime Members | `my-iapsnj-lifetime-reports` | the same report for Lifetime members only (no renewal, no expiration), with CSV and labels |
+| Reports | Freshly Paid | `my-iapsnj-freshly-paid` | members who paid in the last 7, 15 or 30 days; **Export CSV** (`freshlypaid-YYYYMMDDHHMM.csv`: First Name, Last Name, Street Address, City, State, Zip) for a label mail merge |
 | Settings | Emails | `my-iapsnj-emails` | emails to the member (FluentCart's, our Welcome / Renewal), to the President and the Membership Committee; email design |
 | Settings | Shortcodes | `my-iapsnj-shortcodes` | every shortcode with options and copy-ready examples |
 | Settings | Config | `my-iapsnj-config` | **Roles** (WordPress role per member type, role when expired), **Product Mapping** (FluentCart variation → member type; checkout links), **Membership Terms** (renewal season, renewal product per type, Join page URL) |
@@ -235,6 +240,34 @@ name and address come from the FluentCRM contact. The window starts at midnight
 (site time) 7, 15 or 30 days ago. The State column is the USPS code (NJ) for
 a US address. Members without a complete street, city and zip are flagged and
 still exported.
+
+### Reports → Members and Lifetime Members (4.41)
+
+Mailing-list reports read from FluentCRM with the same "current" rule as the
+Active tab (`My_IAPSNJ_Members::active_sql()`, grace period included), so a
+member whose term ends Dec 31 stays on the list until that day passes.
+
+| View | Rule |
+|---|---|
+| **All current members** | Lifetime / Honorary, or `paid_through` on or after today (minus grace) |
+| **Renewed for YYYY** | current, not Lifetime / Honorary, `paid_through` ≥ `YYYY-12-31` |
+| **Not yet renewed** | current, not Lifetime / Honorary, `paid_through` < `YYYY-12-31` |
+
+The renewal year defaults to the year a payment made today pays through
+(`My_IAPSNJ_Dates::membership_term()` with the renewal cutover): 2027 from the
+2026 cutover (Oct 1) until Sep 30, 2027, then 2028; it can be changed on the
+screen. Lifetime and Honorary members never renew: they are in *All current*
+(Renewal = "No renewal needed") and in neither of the other two views. The
+counts beside each view follow the other filters (member types, expiration
+and join date ranges, hide members without a mailing address).
+
+**Export CSV** (`wp_ajax_my_iapsnj_member_report_csv`) and **Generate Labels**
+(`…_member_report_labels`, an Avery 5160 PDF, 30 per sheet, written by
+`My_IAPSNJ_Label_Pdf` with no library) cover every member of the filter, not
+only the 500 rows drawn on screen. Both need the admin nonce and
+`manage_options`. CSV dates are mm/dd/yyyy and the Zip is written as a text
+cell (`="07102"`) so Excel keeps the leading zero. Nothing here writes to the
+CRM: the old "card sent" tag was not carried over.
 
 ### Member lists (4.12)
 
@@ -425,6 +458,8 @@ includes/class-phone.php          Phone number format (checkout, CRM tool)
 includes/class-applications.php   Applications table (checkout → paid)
 includes/class-checks.php         Pending checks, batch mark paid, record a check
 includes/class-reports.php        Orphans, aging, summary
+includes/class-member-reports.php Reports → Members / Lifetime Members: current, renewed, not yet renewed; CSV, labels
+includes/class-label-pdf.php      Avery 5160 label PDF writer (no library)
 includes/class-migration.php      PMPro → CRM steps (dry-run, paged)
 includes/class-cli.php            wp iapsnj …
 includes/class-engine.php         User ↔ contact link, WordPress role from the membership

@@ -89,8 +89,12 @@ class My_IAPSNJ_Admin {
             [ 'membership', esc_html__( 'Membership', 'my-iapsnj' ), [
                 [ 'my-iapsnj',              esc_html__( 'Overview', 'my-iapsnj' ),     'render_overview_page' ],
                 [ 'my-iapsnj-payments',     esc_html__( 'Payments', 'my-iapsnj' ),     'render_payments_page' ],
-                [ 'my-iapsnj-freshly-paid', esc_html__( 'Freshly Paid', 'my-iapsnj' ), 'render_freshly_paid_page' ],
                 [ 'my-iapsnj-notes-search', esc_html__( 'Notes Search', 'my-iapsnj' ), 'render_notes_search_page' ],
+            ] ],
+            [ 'reports', esc_html__( 'Reports', 'my-iapsnj' ), [
+                [ My_IAPSNJ_Member_Reports::PAGE_MEMBERS,  esc_html__( 'Members', 'my-iapsnj' ),          'render_member_reports_page' ],
+                [ My_IAPSNJ_Member_Reports::PAGE_LIFETIME, esc_html__( 'Lifetime Members', 'my-iapsnj' ), 'render_lifetime_reports_page' ],
+                [ 'my-iapsnj-freshly-paid',                esc_html__( 'Freshly Paid', 'my-iapsnj' ),     'render_freshly_paid_page' ],
             ] ],
             [ 'settings', esc_html__( 'Settings', 'my-iapsnj' ), [
                 [ 'my-iapsnj-emails',     esc_html__( 'Emails', 'my-iapsnj' ),     'render_emails_page' ],
@@ -874,7 +878,25 @@ class My_IAPSNJ_Admin {
     }
 
     // -----------------------------------------------------------------------
-    // Page: Membership → Freshly Paid
+    // Pages: Reports → Members, Lifetime Members
+    // -----------------------------------------------------------------------
+
+    public function render_member_reports_page(): void {
+        $this->guard();
+        $this->page_header( __( 'Members Report', 'my-iapsnj' ) );
+        My_IAPSNJ_Member_Reports::render( My_IAPSNJ_Member_Reports::REPORT_MEMBERS );
+        echo '</div>';
+    }
+
+    public function render_lifetime_reports_page(): void {
+        $this->guard();
+        $this->page_header( __( 'Lifetime Members Report', 'my-iapsnj' ) );
+        My_IAPSNJ_Member_Reports::render( My_IAPSNJ_Member_Reports::REPORT_LIFETIME );
+        echo '</div>';
+    }
+
+    // -----------------------------------------------------------------------
+    // Page: Reports → Freshly Paid
     // -----------------------------------------------------------------------
 
     public function render_freshly_paid_page(): void {

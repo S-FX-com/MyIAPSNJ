@@ -393,7 +393,7 @@ final class My_IAPSNJ_Members {
     }
 
     /** member_type is Lifetime / Honorary (case- and space-exact, like in_array strict). */
-    private static function comped_sql(): string {
+    public static function comped_sql(): string {
         global $wpdb;
         $comped = My_IAPSNJ_Schema::comped_types();
         return $wpdb->prepare(
@@ -403,7 +403,7 @@ final class My_IAPSNJ_Members {
     }
 
     /** paid_through is a canonical YYYY-MM-DD. */
-    private static function valid_date_sql(): string {
+    public static function valid_date_sql(): string {
         global $wpdb;
         return $wpdb->prepare( "COALESCE(m.paid_through, '') REGEXP %s", self::YMD_REGEX );
     }
@@ -647,7 +647,7 @@ final class My_IAPSNJ_Members {
      * @param array<int,array> $raw
      * @return array<int,array>
      */
-    private static function enrich( array $raw, bool $with_address ): array {
+    public static function enrich( array $raw, bool $with_address ): array {
         $ids    = array_map( 'intval', array_column( $raw, 'id' ) );
         $emails = array_values( array_unique( array_filter( array_map( 'strtolower', array_map( 'strval', array_column( $raw, 'email' ) ) ) ) ) );
         $uids   = array_values( array_unique( array_filter( array_map( 'intval', array_column( $raw, 'user_id' ) ) ) ) );
