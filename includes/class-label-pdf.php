@@ -109,6 +109,24 @@ final class My_IAPSNJ_Label_Pdf {
         return $pdf;
     }
 
+    /**
+     * Stream the PDF to the browser (inline) and stop. For admin-ajax
+     * handlers that have already checked the nonce and the capability.
+     */
+    public function send( string $filename ): void {
+        $body = $this->render();
+        while ( ob_get_level() ) {
+            ob_end_clean();
+        }
+        nocache_headers();
+        header( 'Content-Type: application/pdf' );
+        header( 'Content-Disposition: inline; filename="' . sanitize_file_name( $filename ) . '"' );
+        header( 'Content-Length: ' . strlen( $body ) );
+        header( 'X-Content-Type-Options: nosniff' );
+        echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- binary PDF
+        exit;
+    }
+
     // -----------------------------------------------------------------------
 
     /**

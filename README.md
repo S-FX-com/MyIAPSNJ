@@ -207,7 +207,7 @@ string kept.
 | Membership | Notes Search | `my-iapsnj-notes-search` | FluentCRM notes search with inline tagging |
 | Reports | Members | `my-iapsnj-member-reports` | **All current members** (Lifetime / Honorary and everyone whose term has not passed, including those ending Dec 31), **Renewed for YYYY** (paid through Dec 31 of the renewal year or later; 2027 in the 2026 renewal season) and **Not yet renewed**, each with its count; the Renewal column tells them apart. Filters: renewal year, expiration and join date ranges, member types, hide members without a mailing address. **Export CSV** and **Generate Labels** (Avery 5160 PDF) |
 | Reports | Lifetime Members | `my-iapsnj-lifetime-reports` | the same report for Lifetime members only (no renewal, no expiration), with CSV and labels |
-| Reports | Freshly Paid | `my-iapsnj-freshly-paid` | members who paid in the last 7, 15 or 30 days; **Export CSV** (`freshlypaid-YYYYMMDDHHMM.csv`: First Name, Last Name, Street Address, City, State, Zip) for a label mail merge |
+| Reports | Freshly Paid | `my-iapsnj-freshly-paid` | members who paid in the last 7, 15 or 30 days; **Generate Labels** (Avery 5160 PDF); **Export CSV** (`freshlypaid-YYYYMMDDHHMM.csv`: First Name, Last Name, Street Address, City, State, Zip) for a label mail merge |
 | Settings | Emails | `my-iapsnj-emails` | emails to the member (FluentCart's, our Welcome / Renewal), to the President and the Membership Committee; email design |
 | Settings | Shortcodes | `my-iapsnj-shortcodes` | every shortcode with options and copy-ready examples |
 | Settings | Config | `my-iapsnj-config` | **Roles** (WordPress role per member type, role when expired), **Product Mapping** (FluentCart variation → member type; checkout links), **Membership Terms** (renewal season, renewal product per type, Join page URL) |
@@ -239,7 +239,8 @@ check was deposited last week. One row per member (their newest payment);
 name and address come from the FluentCRM contact. The window starts at midnight
 (site time) 7, 15 or 30 days ago. The State column is the USPS code (NJ) for
 a US address. Members without a complete street, city and zip are flagged and
-still exported.
+still exported. **Generate Labels** (4.42) prints the same members on an
+Avery 5160 sheet (`wp_ajax_my_iapsnj_freshly_paid_labels`).
 
 ### Reports → Members and Lifetime Members (4.41)
 

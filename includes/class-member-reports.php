@@ -652,17 +652,6 @@ final class My_IAPSNJ_Member_Reports {
             }
             $off += self::CHUNK;
         } while ( count( $rows ) === self::CHUNK );
-        $body = $pdf->render();
-
-        while ( ob_get_level() ) {
-            ob_end_clean();
-        }
-        nocache_headers();
-        header( 'Content-Type: application/pdf' );
-        header( 'Content-Disposition: inline; filename="member-labels-' . wp_date( 'Ymd' ) . '.pdf"' );
-        header( 'Content-Length: ' . strlen( $body ) );
-        header( 'X-Content-Type-Options: nosniff' );
-        echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- binary PDF
-        exit;
+        $pdf->send( 'member-labels-' . wp_date( 'Ymd' ) . '.pdf' );
     }
 }

@@ -2,7 +2,7 @@
 /**
  * My_IAPSNJ_Freshly_Paid
  *
- * Membership → Freshly Paid: the members whose membership payment was
+ * Reports → Freshly Paid: the members whose membership payment was
  * applied in the last 7, 15 or 30 days, with a CSV of their mailing address
  * for a label mail merge.
  *
@@ -21,6 +21,8 @@
  *
  * CSV (freshlypaid-YYYYMMDDHHMM.csv): First Name, Last Name, Street Address,
  * City, State, Zip. State is the USPS two-letter code for a US address.
+ * Generate Labels: the same members as an Avery 5160 label PDF
+ * (My_IAPSNJ_Label_Pdf, lines as in My_IAPSNJ_Member_Reports::label_lines()).
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -41,6 +43,9 @@ final class My_IAPSNJ_Freshly_Paid {
     public static function register_hooks(): void {
         add_action( 'wp_ajax_my_iapsnj_freshly_paid_csv', static function () {
             self::handle_csv();
+        } );
+        add_action( 'wp_ajax_my_iapsnj_freshly_paid_labels', static function () {
+            self::handle_labels();
         } );
     }
 
@@ -238,7 +243,8 @@ final class My_IAPSNJ_Freshly_Paid {
         echo '<div class="fcrm-section">';
         echo '<p><strong>' . esc_html( sprintf( /* translators: 1: number of members, 2: first day of the window */ _n( '%1$s member paid since %2$s.', '%1$s members paid since %2$s.', count( $rows ), 'my-iapsnj' ), number_format_i18n( count( $rows ) ), $since ) ) . '</strong> ';
         if ( $rows ) {
-            echo '<a class="button button-primary" href="' . esc_url( self::export_url( $days ) ) . '">' . esc_html__( 'Export CSV', 'my-iapsnj' ) . '</a>';
+            echo '<a class="button button-primary" href="' . esc_url( self::export_url( $days ) ) . '">' . esc_html__( 'Export CSV', 'my-iapsnj' ) . '</a> '
+                . '<a class="button" target="_blank" rel="noopener" href="' . esc_url( self::export_url( $days, 'my_iapsnj_freshly_paid_labels' ) ) . '">' . esc_html__( 'Generate Labels', 'my-iapsnj' ) . '</a>';
         }
         echo '</p>';
         if ( $missing ) {
@@ -277,10 +283,10 @@ final class My_IAPSNJ_Freshly_Paid {
     // CSV
     // -----------------------------------------------------------------------
 
-    private static function export_url( int $days ): string {
+    private static function export_url( int $days, string $action = 'my_iapsnj_freshly_paid_csv' ): string {
         return add_query_arg(
             [
-                'action' => 'my_iapsnj_freshly_paid_csv',
+                'action' => $action,
                 'nonce'  => wp_create_nonce( 'my_iapsnj_nonce' ),
                 'days'   => $days,
             ],
@@ -315,6 +321,20 @@ final class My_IAPSNJ_Freshly_Paid {
      */
     public static function csv_row( array $row ): array {
         return [ $row['first_name'], $row['last_name'], $row['street'], $row['city'], $row['state'], $row['zip'] ];
+    }
+
+    private static function handle_labels(): void {
+        check_ajax_referer( 'my_iapsnj_nonce', 'nonce' );
+        if ( ! current_user_can( 'manage_options' ) ) {
+            wp_die( esc_html__( 'Insufficient permissions.', 'my-iapsnj' ), '', [ 'response' => 403 ] );
+        }
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- verified above
+        $days = self::normalize_window( isset( $_GET['days'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['days'] ) ) : '' );
+        $pdf  = new My_IAPSNJ_Label_Pdf();
+        foreach ( self::rows( $days ) as $row ) {
+            $pdf->add_label( My_IAPSNJ_Member_Reports::label_lines( $row ) );
+        }
+        $pdf->send( 'freshlypaid-labels-' . wp_date( 'YmdHi' ) . '.pdf' );
     }
 
     private static function handle_csv(): void {
