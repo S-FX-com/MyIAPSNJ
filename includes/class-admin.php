@@ -11,8 +11,9 @@
  *    Payments             tabs: Record Payment (check / cash / Venmo, no website order),
  *                         Open Invoices (unpaid check orders, batch mark paid),
  *                         Manual Payments (log of check / cash / Venmo payments), Stripe Payments
- *    Freshly Paid         members who paid in the last 7 / 15 / 30 days; mailing-label CSV
  *    Notes Search         FluentCRM notes search with inline tagging
+ *  Reports
+ *    Generate             full current membership count; renewal / type / freshly paid filters; list, CSV, labels
  *  Settings
  *    Emails               emails to the member, to the President and the Membership Committee; email design
  *    Shortcodes           every shortcode the plugin provides, with options and copy-ready examples
@@ -92,9 +93,7 @@ class My_IAPSNJ_Admin {
                 [ 'my-iapsnj-notes-search', esc_html__( 'Notes Search', 'my-iapsnj' ), 'render_notes_search_page' ],
             ] ],
             [ 'reports', esc_html__( 'Reports', 'my-iapsnj' ), [
-                [ My_IAPSNJ_Member_Reports::PAGE_MEMBERS,  esc_html__( 'Members', 'my-iapsnj' ),          'render_member_reports_page' ],
-                [ My_IAPSNJ_Member_Reports::PAGE_LIFETIME, esc_html__( 'Lifetime Members', 'my-iapsnj' ), 'render_lifetime_reports_page' ],
-                [ 'my-iapsnj-freshly-paid',                esc_html__( 'Freshly Paid', 'my-iapsnj' ),     'render_freshly_paid_page' ],
+                [ My_IAPSNJ_Member_Reports::PAGE, esc_html__( 'Generate', 'my-iapsnj' ), 'render_generate_page' ],
             ] ],
             [ 'settings', esc_html__( 'Settings', 'my-iapsnj' ), [
                 [ 'my-iapsnj-emails',     esc_html__( 'Emails', 'my-iapsnj' ),     'render_emails_page' ],
@@ -264,6 +263,10 @@ class My_IAPSNJ_Admin {
         'my-iapsnj-lapsed'          => [ 'my-iapsnj', 'lapsed', '' ],
         'my-iapsnj-reports'         => [ 'my-iapsnj', 'reports', '' ],
         'my-iapsnj-migration'       => [ 'my-iapsnj-toolkit', 'migration', '' ],
+        // Retired in 4.44: the member, lifetime and freshly paid reports became Reports → Generate.
+        'my-iapsnj-freshly-paid'    => [ 'my-iapsnj-generate', '', '' ],
+        'my-iapsnj-member-reports'  => [ 'my-iapsnj-generate', '', '' ],
+        'my-iapsnj-lifetime-reports' => [ 'my-iapsnj-generate', '', '' ],
     ];
 
     public function redirect_legacy_slugs(): void {
@@ -878,31 +881,13 @@ class My_IAPSNJ_Admin {
     }
 
     // -----------------------------------------------------------------------
-    // Pages: Reports → Members, Lifetime Members
+    // Page: Reports → Generate
     // -----------------------------------------------------------------------
 
-    public function render_member_reports_page(): void {
+    public function render_generate_page(): void {
         $this->guard();
-        $this->page_header( __( 'Members Report', 'my-iapsnj' ) );
-        My_IAPSNJ_Member_Reports::render( My_IAPSNJ_Member_Reports::REPORT_MEMBERS );
-        echo '</div>';
-    }
-
-    public function render_lifetime_reports_page(): void {
-        $this->guard();
-        $this->page_header( __( 'Lifetime Members Report', 'my-iapsnj' ) );
-        My_IAPSNJ_Member_Reports::render( My_IAPSNJ_Member_Reports::REPORT_LIFETIME );
-        echo '</div>';
-    }
-
-    // -----------------------------------------------------------------------
-    // Page: Reports → Freshly Paid
-    // -----------------------------------------------------------------------
-
-    public function render_freshly_paid_page(): void {
-        $this->guard();
-        $this->page_header( __( 'Freshly Paid', 'my-iapsnj' ) );
-        My_IAPSNJ_Freshly_Paid::render();
+        $this->page_header( __( 'Generate Report', 'my-iapsnj' ) );
+        My_IAPSNJ_Member_Reports::render();
         echo '</div>';
     }
 
