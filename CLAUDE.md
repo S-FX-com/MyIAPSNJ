@@ -14,6 +14,11 @@ schema, runbook, automations, forms, UAT matrix, what is not in git).
   gives them the role of their membership; it copies no member data onto the
   user (the Profile Mirror / Profile Sync are gone) and nothing is ever
   written from WordPress back to the CRM: never add a WP → CRM write path.
+  The Reports → Freshly Paid "card sent" action is a second, deliberate
+  exception: an administrator's click adds the `YYYYcards` tag
+  (`My_IAPSNJ_Schema::card_tag_slug()`) to listed members' contacts
+  (`My_IAPSNJ_Freshly_Paid::handle_tag_cards()`); it never removes or edits
+  anything else.
   The one exception is `member_number`, which *is* the linked WordPress user
   ID (`My_IAPSNJ_Engine::sync_member_number()` / `backfill_member_numbers()`):
   never offer it for editing or write any other value to it.
