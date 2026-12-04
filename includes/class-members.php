@@ -420,7 +420,7 @@ final class My_IAPSNJ_Members {
     }
 
     /** The contact carries one of these tags (0 ids = never). */
-    public static function has_tag_sql( array $tag_ids ): string {
+    private static function has_tag_sql( array $tag_ids ): string {
         global $wpdb;
         $tag_ids = array_values( array_filter( array_map( 'intval', $tag_ids ) ) );
         if ( ! $tag_ids ) {
