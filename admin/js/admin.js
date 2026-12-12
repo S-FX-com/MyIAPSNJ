@@ -974,11 +974,21 @@
     rcSyncMethod();
 
     // Show the price of the selected product (manual payments are always one-time).
-    $('#fcrm-rc-variation').on('change', function () {
-        var total = $(this).find('option:selected').attr('data-total') || '';
-        $('#fcrm-rc-total').text(total);
+    // An Associate product also offers the family discount (data-family = the family price).
+    function rcSyncTotal() {
+        var $o = $('#fcrm-rc-variation').find('option:selected');
+        var total = $o.attr('data-total') || '', family = $o.attr('data-family') || '';
+        var useFamily = family !== '' && $('#fcrm-rc-family').is(':checked');
+        $('#fcrm-rc-total').text(useFamily ? family + ' (was ' + total + ')' : total);
         $('#fcrm-rc-total-row').toggle(total !== '');
+        $('#fcrm-rc-family-wrap, #fcrm-rc-family-hint').toggle(family !== '');
+    }
+
+    $('#fcrm-rc-variation').on('change', function () {
+        $('#fcrm-rc-family').prop('checked', false);
+        rcSyncTotal();
     });
+    $('#fcrm-rc-family').on('change', rcSyncTotal);
 
     $('#fcrm-rc-submit').on('click', function () {
         var $btn = $(this), $out = $('#fcrm-rc-result');
@@ -998,7 +1008,8 @@
             reference: $('#fcrm-rc-reference').val(),
             received_date: $('#fcrm-rc-received').val(),
             deposit_date: $('#fcrm-rc-deposit').val(),
-            note: $('#fcrm-rc-note').val()
+            note: $('#fcrm-rc-note').val(),
+            family_discount: $('#fcrm-rc-family').is(':checked') ? 1 : 0
         }).done(function (resp) {
             if (!resp.success) { $out.html('<p class="fcrm-error">&#10007; ' + escHtml(errMsg(resp)) + '</p>'); return; }
             var d = resp.data, a = d.applied;
@@ -1006,6 +1017,8 @@
                 (a ? ' Member type <strong>' + escHtml(a.member_type) + '</strong>, paid through <strong>' + escHtml(a.paid_through || 'n/a') + '</strong>, tags: ' + escHtml((a.tags_added || []).join(', ') || 'none new') + '.' : ' ' + escHtml(d.message)) + '</div>');
             $('#fcrm-rc-reference, #fcrm-rc-note, #fcrm-rc-member-input, #fcrm-rc-email, #fcrm-rc-first, #fcrm-rc-last').val('');
             $('#fcrm-rc-subscriber-id, #fcrm-rc-user-id').val(0);
+            $('#fcrm-rc-family').prop('checked', false);
+            rcSyncTotal();
             $('#fcrm-rc-member-summary').text('');
             loadChecks();
         }).fail(function () { $out.html('<p class="fcrm-error">' + i18n.error + '</p>'); })

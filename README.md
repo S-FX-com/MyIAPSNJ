@@ -228,6 +228,13 @@ three). The staff email and the order log name the method. All three are
 FluentCart's offline method underneath; `payment_method_type` on the
 transaction and `_my_iapsnj_pay_method` on the order say which.
 
+Choosing a product shows its price as the **Total**; auto-renewing
+(subscription) products are not offered, since a manual payment is always a
+one-time order. For an **Associate** product a **Family discount** checkbox
+records the order at the family price (Config → Membership Terms → *Family
+discount price*, default $30) with a "Family discount: $50.00 → $30.00" line in
+the order note (4.45).
+
 ### Reports → Generate (4.44)
 
 Reads FluentCRM with the same "current" rule as the Active tab
