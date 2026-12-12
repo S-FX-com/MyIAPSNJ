@@ -973,6 +973,13 @@
     $('#fcrm-rc-methods').on('change', 'input[name="fcrm_rc_method"]', rcSyncMethod);
     rcSyncMethod();
 
+    // Show the price of the selected product (manual payments are always one-time).
+    $('#fcrm-rc-variation').on('change', function () {
+        var total = $(this).find('option:selected').attr('data-total') || '';
+        $('#fcrm-rc-total').text(total);
+        $('#fcrm-rc-total-row').toggle(total !== '');
+    });
+
     $('#fcrm-rc-submit').on('click', function () {
         var $btn = $(this), $out = $('#fcrm-rc-result');
         var subscriberId = parseInt($('#fcrm-rc-subscriber-id').val(), 10) || 0;
