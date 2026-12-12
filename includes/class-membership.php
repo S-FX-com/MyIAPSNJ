@@ -145,7 +145,16 @@ class My_IAPSNJ_Membership {
      * Price (cents) an Associate membership costs with the family discount.
      */
     public static function family_associate_cents(): int {
-        return max( 0, (int) ( My_IAPSNJ_Plugin::settings()['family_associate_cents'] ?? 3000 ) );
+        $cents = (int) ( My_IAPSNJ_Plugin::settings()['family_associate_cents'] ?? 3000 );
+        return $cents > 0 ? $cents : 3000; // a family price is always above zero
+    }
+
+    /**
+     * What the family discount charges for a product costing $regular_cents:
+     * the family price, never more than the regular price.
+     */
+    public static function family_price_for( int $regular_cents ): int {
+        return min( $regular_cents, self::family_associate_cents() );
     }
 
     /**

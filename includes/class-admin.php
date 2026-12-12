@@ -631,7 +631,6 @@ class My_IAPSNJ_Admin {
     private function render_record_tab(): void {
         $products   = My_IAPSNJ_Membership::products_config();
         $variations = My_IAPSNJ_Membership::all_variations();
-        $family_cents = My_IAPSNJ_Membership::family_associate_cents();
         $methods    = My_IAPSNJ_Payments::methods();
         $first      = (string) array_key_first( $methods );
         $this->description( __( 'Creates the FluentCart order for the member, marks it paid, and fires the same membership automation as an online payment. The member receives the FluentCart receipt. For a check that was mailed against an invoice the member already has, use Open Invoices instead.', 'my-iapsnj' ) );
@@ -681,8 +680,10 @@ class My_IAPSNJ_Admin {
                                     continue;
                                 }
                                 $total = $fc_variation ? html_entity_decode( wp_strip_all_tags( My_IAPSNJ_Membership::format_money( (int) $fc_variation['price_cents'] ) ), ENT_QUOTES, 'UTF-8' ) : '';
-                                $family = ( $fc_variation && My_IAPSNJ_Membership::family_discount_applies( $cfg ) )
-                                    ? html_entity_decode( wp_strip_all_tags( My_IAPSNJ_Membership::format_money( $family_cents ) ), ENT_QUOTES, 'UTF-8' )
+                                // Offered only where it actually lowers the price (capped like record_payment()).
+                                $family_price = $fc_variation ? My_IAPSNJ_Membership::family_price_for( (int) $fc_variation['price_cents'] ) : 0;
+                                $family = ( $fc_variation && My_IAPSNJ_Membership::family_discount_applies( $cfg ) && $family_price < (int) $fc_variation['price_cents'] )
+                                    ? html_entity_decode( wp_strip_all_tags( My_IAPSNJ_Membership::format_money( $family_price ) ), ENT_QUOTES, 'UTF-8' )
                                     : '';
                                 ?>
                                 <option value="<?php echo esc_attr( (string) $vid ); ?>" data-total="<?php echo esc_attr( $total ); ?>" data-family="<?php echo esc_attr( $family ); ?>"><?php echo esc_html( ( $cfg['label'] ?: ( 'Variation #' . $vid ) ) . ' — ' . My_IAPSNJ_Membership::product_grant_label( $cfg ) ); ?></option>
@@ -1050,7 +1051,7 @@ class My_IAPSNJ_Admin {
                     ) ); ?></p>
                 </td></tr>
                 <tr><th><?php esc_html_e( 'Family discount price', 'my-iapsnj' ); ?></th><td>
-                    $ <input type="number" name="family_associate_price" value="<?php echo esc_attr( number_format( My_IAPSNJ_Membership::family_associate_cents() / 100, 2, '.', '' ) ); ?>" min="0" step="0.01" class="small-text" style="width:90px"> <span class="fcrm-muted"><?php esc_html_e( 'Associate', 'my-iapsnj' ); ?></span>
+                    $ <input type="number" name="family_associate_price" value="<?php echo esc_attr( number_format( My_IAPSNJ_Membership::family_associate_cents() / 100, 2, '.', '' ) ); ?>" min="0.01" step="0.01" class="small-text" style="width:90px"> <span class="fcrm-muted"><?php esc_html_e( 'Associate', 'my-iapsnj' ); ?></span>
                     <p class="description"><?php esc_html_e( 'What an Associate membership costs a family member of a regular member. Payments → Record Payment offers a "Family discount" checkbox for Associate products that records the order at this price.', 'my-iapsnj' ); ?></p>
                 </td></tr>
                 <tr><th><?php esc_html_e( 'Renewal product', 'my-iapsnj' ); ?></th><td>
@@ -2126,7 +2127,11 @@ class My_IAPSNJ_Admin {
             $settings['expiry_grace_days'] = min( 365, max( 0, (int) $post['expiry_grace_days'] ) );
         }
         if ( array_key_exists( 'family_associate_price', $post ) ) {
-            $settings['family_associate_cents'] = max( 0, (int) round( (float) $post['family_associate_price'] * 100 ) );
+            // Must stay above zero: a $0 order cannot be marked paid. Otherwise keep the saved price.
+            $cents = (int) round( (float) $post['family_associate_price'] * 100 );
+            if ( $cents > 0 ) {
+                $settings['family_associate_cents'] = $cents;
+            }
         }
         if ( array_key_exists( 'renewal_cutover', $post ) ) {
             $settings['renewal_cutover'] = My_IAPSNJ_Dates::month_day( (string) $post['renewal_cutover'] );

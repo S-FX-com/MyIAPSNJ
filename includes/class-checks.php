@@ -494,7 +494,10 @@ class My_IAPSNJ_Checks {
             if ( ! My_IAPSNJ_Membership::family_discount_applies( $cfg ) ) {
                 return new WP_Error( 'family_not_applicable', __( 'The family discount applies to Associate memberships only.', 'my-iapsnj' ) );
             }
-            $unit_price = min( $unit_price, My_IAPSNJ_Membership::family_associate_cents() );
+            $unit_price = My_IAPSNJ_Membership::family_price_for( $unit_price );
+        }
+        if ( $unit_price <= 0 ) {
+            return new WP_Error( 'zero_price', __( 'This product has no price, so there is nothing to record as paid.', 'my-iapsnj' ) );
         }
 
         $method        = My_IAPSNJ_Payments::normalize_method( (string) ( $args['method'] ?? '' ) );
