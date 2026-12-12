@@ -487,6 +487,16 @@ class My_IAPSNJ_Checks {
         }
         $product_title = is_object( $variation->product ?? null ) ? (string) $variation->product->post_title : '';
 
+        // Family discount: Associate products only, recorded at the family price.
+        $unit_price = (int) $variation->item_price;
+        $family     = ! empty( $args['family_discount'] );
+        if ( $family ) {
+            if ( ! My_IAPSNJ_Membership::family_discount_applies( $cfg ) ) {
+                return new WP_Error( 'family_not_applicable', __( 'The family discount applies to Associate memberships only.', 'my-iapsnj' ) );
+            }
+            $unit_price = min( $unit_price, My_IAPSNJ_Membership::family_associate_cents() );
+        }
+
         $method        = My_IAPSNJ_Payments::normalize_method( (string) ( $args['method'] ?? '' ) );
         $method_label  = My_IAPSNJ_Payments::label( $method );
         // `?:` not `??`: the AJAX handler always posts both keys, possibly empty.
@@ -532,7 +542,12 @@ class My_IAPSNJ_Checks {
             $check_number !== '' ? '#' . $check_number : __( '(no number)', 'my-iapsnj' ),
             $received_date !== '' ? My_IAPSNJ_Dates::ymd_display( $received_date ) : __( '(date not given)', 'my-iapsnj' ),
             $by
-        ) . ( $note !== '' ? ' ' . $note : '' ) );
+        ) . ( $family ? ' ' . sprintf(
+            /* translators: 1: regular price, 2: family price */
+            __( 'Family discount: %1$s → %2$s.', 'my-iapsnj' ),
+            html_entity_decode( wp_strip_all_tags( My_IAPSNJ_Membership::format_money( (int) $variation->item_price ) ), ENT_QUOTES, 'UTF-8' ),
+            html_entity_decode( wp_strip_all_tags( My_IAPSNJ_Membership::format_money( $unit_price ) ), ENT_QUOTES, 'UTF-8' )
+        ) : '' ) . ( $note !== '' ? ' ' . $note : '' ) );
 
         // updatedPlaceOrder() forwards only customer_id + order_items to the
         // processor; the note is written onto the order afterwards.
@@ -543,7 +558,7 @@ class My_IAPSNJ_Checks {
                     'post_id'          => (int) $variation->post_id,
                     'object_id'        => (int) $variation->id,
                     'quantity'         => 1,
-                    'unit_price'       => (int) $variation->item_price,
+                    'unit_price'       => $unit_price,
                     'post_title'       => $product_title,
                     'title'            => (string) $variation->variation_title,
                     'payment_type'     => 'onetime',

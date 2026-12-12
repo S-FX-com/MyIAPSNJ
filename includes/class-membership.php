@@ -141,6 +141,20 @@ class My_IAPSNJ_Membership {
         return $out;
     }
 
+    /**
+     * Price (cents) an Associate membership costs with the family discount.
+     */
+    public static function family_associate_cents(): int {
+        return max( 0, (int) ( My_IAPSNJ_Plugin::settings()['family_associate_cents'] ?? 3000 ) );
+    }
+
+    /**
+     * Does the family discount apply to this product? Associate memberships only.
+     */
+    public static function family_discount_applies( ?array $cfg ): bool {
+        return is_array( $cfg ) && ( $cfg['member_type'] ?? '' ) === My_IAPSNJ_Schema::TYPE_ASSOCIATE;
+    }
+
     public static function product_config( int $variation_id ): ?array {
         return self::products_config()[ $variation_id ] ?? null;
     }
