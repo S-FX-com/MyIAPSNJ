@@ -629,9 +629,10 @@ class My_IAPSNJ_Admin {
      * it and fires the same membership automation as an online payment.
      */
     private function render_record_tab(): void {
-        $products = My_IAPSNJ_Membership::products_config();
-        $methods  = My_IAPSNJ_Payments::methods();
-        $first    = (string) array_key_first( $methods );
+        $products   = My_IAPSNJ_Membership::products_config();
+        $variations = My_IAPSNJ_Membership::all_variations();
+        $methods    = My_IAPSNJ_Payments::methods();
+        $first      = (string) array_key_first( $methods );
         $this->description( __( 'Creates the FluentCart order for the member, marks it paid, and fires the same membership automation as an online payment. The member receives the FluentCart receipt. For a check that was mailed against an invoice the member already has, use Open Invoices instead.', 'my-iapsnj' ) );
         ?>
         <div class="fcrm-section" id="fcrm-record-check">
@@ -670,12 +671,24 @@ class My_IAPSNJ_Admin {
                     <th><?php esc_html_e( 'Product', 'my-iapsnj' ); ?></th>
                     <td>
                         <select id="fcrm-rc-variation">
-                            <option value=""><?php esc_html_e( '— Select membership product —', 'my-iapsnj' ); ?></option>
-                            <?php foreach ( $products as $vid => $cfg ) : ?>
-                                <option value="<?php echo esc_attr( (string) $vid ); ?>"><?php echo esc_html( ( $cfg['label'] ?: ( 'Variation #' . $vid ) ) . ' — ' . My_IAPSNJ_Membership::product_grant_label( $cfg ) ); ?></option>
+                            <option value="" data-total=""><?php esc_html_e( '— Select membership product —', 'my-iapsnj' ); ?></option>
+                            <?php foreach ( $products as $vid => $cfg ) :
+                                $fc_variation = $variations[ $vid ] ?? null;
+                                // A manual payment is always recorded as a one-time order,
+                                // so auto-renewing (subscription) variations are left out.
+                                if ( $fc_variation && $fc_variation['payment_type'] === 'subscription' ) {
+                                    continue;
+                                }
+                                $total = $fc_variation ? html_entity_decode( wp_strip_all_tags( My_IAPSNJ_Membership::format_money( (int) $fc_variation['price_cents'] ) ), ENT_QUOTES, 'UTF-8' ) : '';
+                                ?>
+                                <option value="<?php echo esc_attr( (string) $vid ); ?>" data-total="<?php echo esc_attr( $total ); ?>"><?php echo esc_html( ( $cfg['label'] ?: ( 'Variation #' . $vid ) ) . ' — ' . My_IAPSNJ_Membership::product_grant_label( $cfg ) ); ?></option>
                             <?php endforeach; ?>
                         </select>
                     </td>
+                </tr>
+                <tr id="fcrm-rc-total-row" style="display:none">
+                    <th><?php esc_html_e( 'Total', 'my-iapsnj' ); ?></th>
+                    <td><strong id="fcrm-rc-total" style="font-size:1.2em"></strong></td>
                 </tr>
                 <tr>
                     <th><?php esc_html_e( 'Paid by', 'my-iapsnj' ); ?></th>
