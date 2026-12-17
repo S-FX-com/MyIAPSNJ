@@ -743,7 +743,7 @@ class My_IAPSNJ_Admin {
      * be looked up by member, check number or reference.
      */
     private function render_manual_log_tab(): void {
-        $this->description( __( 'Every payment that did not go through the card checkout: checks (recorded here or marked paid from Open Invoices), cash in person and Venmo. Search by member, check number or Venmo transaction ID.', 'my-iapsnj' ) );
+        $this->description( __( 'Every payment that did not go through the card checkout: checks (recorded here or marked paid from Open Invoices), cash in person and Venmo. Search by member, check number or Venmo transaction ID. The Membership column shows what each payment did to the member, or flags a payment that was recorded but did not update the CRM.', 'my-iapsnj' ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
             echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
             return;
@@ -794,6 +794,7 @@ class My_IAPSNJ_Admin {
                         <th><?php esc_html_e( 'Method', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Reference', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Membership', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Note', 'my-iapsnj' ); ?></th>
                     </tr></thead>
                     <tbody>
@@ -807,6 +808,16 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( $r['method'] ); ?></td>
                             <td><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
+                            <td><?php $ms = $r['membership']; ?>
+                                <?php if ( $ms['state'] === 'warn' ) : ?>
+                                    <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $ms['text'] ); ?></span>
+                                <?php elseif ( $ms['state'] === 'reverted' ) : ?>
+                                    <span class="fcrm-badge"><?php echo esc_html( $ms['text'] ); ?></span>
+                                <?php else : ?>
+                                    <?php echo esc_html( $ms['text'] ); ?>
+                                <?php endif; ?>
+                                <?php if ( $ms['detail'] !== '' ) : ?><br><small class="fcrm-muted"><?php echo esc_html( $ms['detail'] ); ?></small><?php endif; ?>
+                                <?php if ( $ms['state'] === 'warn' ) : ?><br><small class="fcrm-muted"><?php esc_html_e( 'See the order\'s activity log.', 'my-iapsnj' ); ?></small><?php endif; ?></td>
                             <td><small><?php echo esc_html( $r['note'] ); ?></small></td>
                         </tr>
                     <?php endforeach; ?>

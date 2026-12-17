@@ -342,7 +342,39 @@ class My_IAPSNJ_Membership {
         } catch ( \Throwable $e ) {
             error_log( 'My IAPSNJ: order_paid handler failed for order ' . (int) $order->id . ': ' . $e->getMessage() );
             $this->order_log( $order, 'My IAPSNJ: membership update FAILED', $e->getMessage(), 'error' );
+            // Leave a mark the Manual Payments tab and the payment screens can
+            // read; the order itself stays paid.
+            try {
+                if ( ! $order->getMeta( self::META_APPLIED ) ) {
+                    $order->updateMeta( self::META_SKIPPED, 'update_failed' );
+                }
+            } catch ( \Throwable $ignored ) {
+                // logging must never break the payment path
+            }
         }
+    }
+
+    /**
+     * Why a paid order did not update the CRM, in words.
+     *
+     * @param string $code The order's META_SKIPPED value ('' = nothing on record).
+     * @return array{text:string,expected:bool} expected: nothing is wrong (not a membership order)
+     */
+    public static function not_applied_reason( string $code ): array {
+        switch ( $code ) {
+            case 'no_configured_membership_product':
+                return [ 'text' => __( 'Not a membership product', 'my-iapsnj' ), 'expected' => true ];
+            case 'no_customer_email':
+                return [ 'text' => __( 'the order has no customer email', 'my-iapsnj' ), 'expected' => false ];
+            case 'contact_upsert_failed':
+                return [ 'text' => __( 'the CRM contact could not be created or updated', 'my-iapsnj' ), 'expected' => false ];
+            case 'update_failed':
+                return [ 'text' => __( 'the membership update failed', 'my-iapsnj' ), 'expected' => false ];
+        }
+        return [
+            'text'     => $code !== '' ? $code : __( 'no membership update is on record for this order', 'my-iapsnj' ),
+            'expected' => false,
+        ];
     }
 
     /**
@@ -480,6 +512,7 @@ class My_IAPSNJ_Membership {
         ];
         $order->updateMeta( self::META_APPLIED, $applied );
         $order->deleteMeta( self::META_PENDING );
+        $order->deleteMeta( self::META_SKIPPED ); // an earlier run may have been skipped; it is not now
 
         $this->order_log(
             $order,

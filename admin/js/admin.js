@@ -933,13 +933,20 @@
             .done(function (resp) {
                 if (!resp.success) { showNotice($notice, errMsg(resp), 'error'); return; }
                 var d = resp.data;
+                var notApplied = 0;
                 (d.results || []).forEach(function (r) {
                     var $tr = $checksTable.find('tr[data-id="' + r.order_id + '"]');
-                    $tr.find('.fcrm-row-result').html(r.ok ? '<span class="fcrm-match-yes">&#10003; ' + escHtml(r.message) + '</span>' : '<span class="fcrm-match-no">&#10007; ' + escHtml(r.message) + '</span>');
+                    if (r.ok && r.warning) { notApplied++; }
+                    // Paid but the membership was not applied: a warning, not a tick.
+                    $tr.find('.fcrm-row-result').html(r.ok && !r.warning ? '<span class="fcrm-match-yes">&#10003; ' + escHtml(r.message) + '</span>' : (r.ok ? '<span class="fcrm-match-no">&#9888; ' + escHtml(r.message) + '</span>' : '<span class="fcrm-match-no">&#10007; ' + escHtml(r.message) + '</span>'));
                     if (r.ok) { $tr.addClass('fcrm-resolved').find('.fcrm-check-select').prop('checked', false).prop('disabled', true); }
                 });
                 $res.html('<p><strong>' + d.paid + '</strong> marked paid, <strong>' + d.failed + '</strong> failed. Batch total: <strong>' + escHtml(d.batch_total) + '</strong> (deposit ' + escHtml($('#fcrm-deposit-date').val()) + ').</p>');
-                showNotice($notice, d.paid + ' order(s) marked paid. Batch total ' + d.batch_total + '.', d.failed ? 'info' : 'success');
+                if (notApplied) {
+                    showNotice($notice, d.paid + ' order(s) marked paid. Batch total ' + d.batch_total + '. ' + notApplied + ' of them did NOT update the membership: see the rows marked with a warning and the order activity log.', 'error');
+                } else {
+                    showNotice($notice, d.paid + ' order(s) marked paid. Batch total ' + d.batch_total + '.', d.failed ? 'info' : 'success');
+                }
                 updateSelection();
                 setTimeout(loadChecks, 2500);
             })
@@ -1013,7 +1020,7 @@
         }).done(function (resp) {
             if (!resp.success) { $out.html('<p class="fcrm-error">&#10007; ' + escHtml(errMsg(resp)) + '</p>'); return; }
             var d = resp.data, a = d.applied;
-            $out.html('<div class="fcrm-notice fcrm-notice-success" style="display:block">&#10003; Order ' + link(d.order_url, '#' + d.order_id) + ' created and paid (' + escHtml(d.total) + ') for ' + escHtml(d.email) + '.' +
+            $out.html('<div class="fcrm-notice ' + (d.warning ? 'fcrm-notice-error' : 'fcrm-notice-success') + '" style="display:block">' + (d.warning ? '&#9888;' : '&#10003;') + ' Order ' + link(d.order_url, '#' + d.order_id) + ' created and paid (' + escHtml(d.total) + ') for ' + escHtml(d.email) + '.' +
                 (a ? ' Member type <strong>' + escHtml(a.member_type) + '</strong>, paid through <strong>' + escHtml(a.paid_through || 'n/a') + '</strong>, tags: ' + escHtml((a.tags_added || []).join(', ') || 'none new') + '.' : ' ' + escHtml(d.message)) + '</div>');
             $('#fcrm-rc-reference, #fcrm-rc-note, #fcrm-rc-member-input, #fcrm-rc-email, #fcrm-rc-first, #fcrm-rc-last').val('');
             $('#fcrm-rc-subscriber-id, #fcrm-rc-user-id').val(0);

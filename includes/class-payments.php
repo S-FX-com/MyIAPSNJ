@@ -175,6 +175,9 @@ final class My_IAPSNJ_Payments {
             My_IAPSNJ_Membership::META_CHECK_NUMBER,
             My_IAPSNJ_Membership::META_PAY_REF,
             My_IAPSNJ_Membership::META_SOURCE,
+            My_IAPSNJ_Membership::META_APPLIED,
+            My_IAPSNJ_Membership::META_SKIPPED,
+            My_IAPSNJ_Membership::META_REFUNDED,
         ] );
         foreach ( $rows as $r ) {
             $oid    = (int) $r['id'];
@@ -199,9 +202,60 @@ final class My_IAPSNJ_Payments {
                 'refunded'  => in_array( (string) $r['payment_status'], [ 'refunded', 'partially_refunded' ], true ),
                 'entered'   => My_IAPSNJ_Membership::is_manual_source( $source ),
                 'note'      => (string) $r['note'],
+                'membership' => self::membership_status( $m ),
             ];
         }
         return $out;
+    }
+
+    /**
+     * What a paid order did to the member, read from the order meta the
+     * membership update leaves behind (see My_IAPSNJ_Membership::apply_paid_order).
+     *
+     * state: 'applied' (member type / paid_through set, tags added), 'reverted'
+     * (applied, then fully refunded), 'skipped' (not a membership product:
+     * nothing wrong) or 'warn' (paid, but the CRM was not updated, or nothing
+     * is on record: look at the order's activity log).
+     *
+     * @param array<string,string> $m order meta by key (see order_meta())
+     * @return array{state:string,text:string,detail:string}
+     */
+    public static function membership_status( array $m ): array {
+        $raw     = (string) ( $m[ My_IAPSNJ_Membership::META_APPLIED ] ?? '' );
+        $applied = $raw !== '' ? json_decode( $raw, true ) : null;
+        if ( $raw !== '' && ! is_array( $applied ) ) {
+            $applied = maybe_unserialize( $raw );
+        }
+        if ( is_array( $applied ) ) {
+            $type = (string) ( $applied['member_type'] ?? '' );
+            $pt   = My_IAPSNJ_Dates::ymd( (string) ( $applied['paid_through'] ?? '' ) );
+            $text = $type . ( $pt !== ''
+                ? ' · ' . sprintf( /* translators: %s: date */ __( 'through %s', 'my-iapsnj' ), My_IAPSNJ_Dates::ymd_display( $pt ) )
+                : ' · ' . __( 'no expiry', 'my-iapsnj' ) );
+            $titles = [];
+            foreach ( (array) ( $applied['tags_added'] ?? [] ) as $slug ) {
+                $slug     = (string) $slug;
+                $year     = My_IAPSNJ_Schema::year_from_paid_slug( $slug );
+                $statics  = My_IAPSNJ_Schema::static_tags();
+                $titles[] = $year ? My_IAPSNJ_Schema::paid_tag_title( $year ) : ( $statics[ $slug ] ?? $slug );
+            }
+            $detail = $titles
+                ? sprintf( /* translators: %s: tag names */ __( 'Tags added: %s', 'my-iapsnj' ), implode( ', ', $titles ) )
+                : __( 'No new tags (already on the contact)', 'my-iapsnj' );
+            if ( ! empty( $m[ My_IAPSNJ_Membership::META_REFUNDED ] ) ) {
+                return [ 'state' => 'reverted', 'text' => __( 'Reverted by a full refund', 'my-iapsnj' ), 'detail' => $text ];
+            }
+            return [ 'state' => 'applied', 'text' => $text, 'detail' => $detail ];
+        }
+        $reason = My_IAPSNJ_Membership::not_applied_reason( (string) ( $m[ My_IAPSNJ_Membership::META_SKIPPED ] ?? '' ) );
+        if ( $reason['expected'] ) {
+            return [ 'state' => 'skipped', 'text' => $reason['text'], 'detail' => '' ];
+        }
+        return [
+            'state'  => 'warn',
+            'text'   => __( 'Not applied', 'my-iapsnj' ),
+            'detail' => ucfirst( $reason['text'] ),
+        ];
     }
 
     /**
