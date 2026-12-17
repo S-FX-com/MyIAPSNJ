@@ -739,6 +739,28 @@ class My_IAPSNJ_Admin {
     }
 
     /**
+     * The Membership cell of the Manual Payments and Recent Activity tables:
+     * what a payment did to the member (My_IAPSNJ_Payments::membership_status()).
+     *
+     * @param array{state:string,text:string,detail:string} $ms
+     */
+    private function membership_cell( array $ms ): void {
+        if ( $ms['state'] === 'warn' ) {
+            echo '<span class="fcrm-badge fcrm-badge-warn">' . esc_html( $ms['text'] ) . '</span>';
+        } elseif ( $ms['state'] === 'reverted' ) {
+            echo '<span class="fcrm-badge">' . esc_html( $ms['text'] ) . '</span>';
+        } else {
+            echo esc_html( $ms['text'] );
+        }
+        if ( $ms['detail'] !== '' ) {
+            echo '<br><small class="fcrm-muted">' . esc_html( $ms['detail'] ) . '</small>';
+        }
+        if ( $ms['state'] === 'warn' ) {
+            echo '<br><small class="fcrm-muted">' . esc_html__( 'See the order\'s activity log.', 'my-iapsnj' ) . '</small>';
+        }
+    }
+
+    /**
      * Manual Payments: the log of checks, cash and Venmo payments, so one can
      * be looked up by member, check number or reference.
      */
@@ -808,16 +830,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( $r['method'] ); ?></td>
                             <td><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
-                            <td><?php $ms = $r['membership']; ?>
-                                <?php if ( $ms['state'] === 'warn' ) : ?>
-                                    <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $ms['text'] ); ?></span>
-                                <?php elseif ( $ms['state'] === 'reverted' ) : ?>
-                                    <span class="fcrm-badge"><?php echo esc_html( $ms['text'] ); ?></span>
-                                <?php else : ?>
-                                    <?php echo esc_html( $ms['text'] ); ?>
-                                <?php endif; ?>
-                                <?php if ( $ms['detail'] !== '' ) : ?><br><small class="fcrm-muted"><?php echo esc_html( $ms['detail'] ); ?></small><?php endif; ?>
-                                <?php if ( $ms['state'] === 'warn' ) : ?><br><small class="fcrm-muted"><?php esc_html_e( 'See the order\'s activity log.', 'my-iapsnj' ); ?></small><?php endif; ?></td>
+                            <td><?php $this->membership_cell( $r['membership'] ); ?></td>
                             <td><small><?php echo esc_html( $r['note'] ); ?></small></td>
                         </tr>
                     <?php endforeach; ?>
@@ -927,7 +940,7 @@ class My_IAPSNJ_Admin {
     private function render_recent_tab(): void {
         $this->description( sprintf(
             /* translators: %d: number of days */
-            __( 'Every payment of the last %d days in one list: card, check, cash and Venmo, newest first. A payment carries the date shown on the Stripe Payments and Manual Payments tabs (the charge time of a card, the deposit or received date of a check, cash or Venmo payment).', 'my-iapsnj' ),
+            __( 'Every payment of the last %d days in one list: card, check, cash and Venmo, newest first. A payment carries the date shown on the Stripe Payments and Manual Payments tabs (the charge time of a card, the deposit or received date of a check, cash or Venmo payment). The Membership column shows what each payment did to the member, or flags one that was recorded but did not update the CRM.', 'my-iapsnj' ),
             My_IAPSNJ_Payments::RECENT_DAYS
         ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
@@ -985,6 +998,7 @@ class My_IAPSNJ_Admin {
                         <th><?php esc_html_e( 'Method', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Reference', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Membership', 'my-iapsnj' ); ?></th>
                     </tr></thead>
                     <tbody>
                     <?php foreach ( $result['rows'] as $r ) : ?>
@@ -997,6 +1011,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( $r['method'] ); ?></td>
                             <td><?php if ( $r['reference_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['reference_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['reference'] ); ?></a><?php else : ?><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?><?php endif; ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
+                            <td><?php $this->membership_cell( $r['membership'] ); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

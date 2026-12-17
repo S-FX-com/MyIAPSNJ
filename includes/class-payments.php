@@ -307,7 +307,8 @@ final class My_IAPSNJ_Payments {
      *
      * $args: from / to (site-timezone Y-m-d, inclusive), s (name or email),
      * paged (≥ 1), per_page, gateway ('stripe' by default; 'any' = every
-     * gateway except the offline method, for the Recent Activity tab).
+     * gateway except the offline method, for the Recent Activity tab),
+     * membership (true = add each row's 'membership' status, one extra query).
      *
      * @return array{rows:array<int,array>,total:int,pages:int,paged:int,sum_cents:int,currency:string}
      */
@@ -374,6 +375,9 @@ final class My_IAPSNJ_Payments {
         $rows      = (array) $rows;
         $order_ids = array_values( array_unique( array_map( 'intval', array_column( $rows, 'order_id' ) ) ) );
         $items     = self::order_items( $order_ids );
+        $metas     = ! empty( $args['membership'] )
+            ? self::order_meta( $order_ids, [ My_IAPSNJ_Membership::META_APPLIED, My_IAPSNJ_Membership::META_SKIPPED, My_IAPSNJ_Membership::META_REFUNDED ] )
+            : null;
         foreach ( $rows as $r ) {
             $oid   = (int) $r['order_id'];
             $name  = trim( (string) $r['first_name'] . ' ' . (string) $r['last_name'] );
@@ -397,7 +401,7 @@ final class My_IAPSNJ_Payments {
                 'renewal'      => (string) $r['order_type'] === 'renewal',
                 'charge_id'    => $charge,
                 'stripe_url'   => self::stripe_url( $charge, (string) $r['mode'] ),
-            ];
+            ] + ( $metas !== null ? [ 'membership' => self::membership_status( $metas[ $oid ] ?? [] ) ] : [] );
         }
         return $out;
     }
@@ -433,7 +437,7 @@ final class My_IAPSNJ_Payments {
 
         $rows = [];
         $sources = [
-            [ 'card',   static function ( int $page ) use ( $since ) { return self::stripe( [ 'gateway' => 'any', 'from' => $since, 'per_page' => 200, 'paged' => $page ] ); } ],
+            [ 'card',   static function ( int $page ) use ( $since ) { return self::stripe( [ 'gateway' => 'any', 'membership' => true, 'from' => $since, 'per_page' => 200, 'paged' => $page ] ); } ],
             [ 'manual', static function ( int $page ) use ( $since ) { return self::manual( [ 'from' => $since, 'per_page' => 200, 'paged' => $page ] ); } ],
         ];
         foreach ( $sources as [ $kind, $fetch ] ) {
@@ -476,6 +480,7 @@ final class My_IAPSNJ_Payments {
                 'refunded'       => (bool) $r['refunded'],
                 'renewal'        => $is_card && ! empty( $r['renewal'] ),
                 'entered'        => ! $is_card && ! empty( $r['entered'] ),
+                'membership'     => $r['membership'] ?? self::membership_status( [] ),
             ];
             $out['currency'] = $out['currency'] !== '' ? $out['currency'] : (string) $r['currency'];
             if ( (string) $r['payment_status'] === 'refunded' ) {
