@@ -184,6 +184,10 @@ final class My_IAPSNJ_Payments {
             $out['rows'][] = [
                 'order_id'  => $oid,
                 'order_url' => My_IAPSNJ_Members::order_url( $oid ),
+                'day'       => $paid !== '' ? $paid : My_IAPSNJ_Dates::mysql_utc_display( (string) $r['created_at'], 'Y-m-d' ),
+                'cents'     => (int) $r['total_amount'],
+                'currency'  => (string) $r['currency'],
+                'payment_status' => (string) $r['payment_status'],
                 'paid_on'   => $paid !== '' ? My_IAPSNJ_Dates::ymd_display( $paid ) : My_IAPSNJ_Dates::mysql_utc_display( (string) $r['created_at'] ),
                 'method'    => self::label( self::normalize_method( (string) ( $m[ My_IAPSNJ_Membership::META_PAY_METHOD ] ?? '' ) ) ),
                 'reference' => (string) ( ( $m[ My_IAPSNJ_Membership::META_CHECK_NUMBER ] ?? '' ) ?: ( $m[ My_IAPSNJ_Membership::META_PAY_REF ] ?? '' ) ),
@@ -248,7 +252,8 @@ final class My_IAPSNJ_Payments {
      * current payment status so a refund still shows.
      *
      * $args: from / to (site-timezone Y-m-d, inclusive), s (name or email),
-     * paged (≥ 1), per_page.
+     * paged (≥ 1), per_page, gateway ('stripe' by default; 'any' = every
+     * gateway except the offline method, for the Recent Activity tab).
      *
      * @return array{rows:array<int,array>,total:int,pages:int,paged:int,sum_cents:int,currency:string}
      */
@@ -264,8 +269,9 @@ final class My_IAPSNJ_Payments {
         $to       = My_IAPSNJ_Dates::ymd( $args['to'] ?? '' );
         $search   = trim( (string) ( $args['s'] ?? '' ) );
 
-        $where  = [ "t.payment_method = 'stripe'", "t.transaction_type = 'charge'", "t.status = 'succeeded'" ];
-        $params = [];
+        $any    = ( $args['gateway'] ?? 'stripe' ) === 'any';
+        $where  = [ $any ? 't.payment_method <> %s' : "t.payment_method = 'stripe'", "t.transaction_type = 'charge'", "t.status = 'succeeded'" ];
+        $params = $any ? [ My_IAPSNJ_Membership::OFFLINE_METHOD ] : [];
         if ( $from !== '' ) {
             $where[]  = 't.created_at >= %s';
             $params[] = get_gmt_from_date( $from . ' 00:00:00' );
@@ -301,7 +307,7 @@ final class My_IAPSNJ_Payments {
         }
 
         $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT t.id AS transaction_id, t.order_id, t.vendor_charge_id, t.total, t.currency, t.created_at,
+            "SELECT t.id AS transaction_id, t.order_id, t.vendor_charge_id, t.total, t.currency, t.created_at, t.payment_method,
                     o.payment_status, o.type AS order_type, o.mode,
                     c.first_name, c.last_name, c.email
              FROM {$from_sql}
@@ -322,6 +328,12 @@ final class My_IAPSNJ_Payments {
                 'order_id'     => $oid,
                 'order_url'    => My_IAPSNJ_Members::order_url( $oid ),
                 'date'         => My_IAPSNJ_Dates::mysql_utc_display( (string) $r['created_at'], 'M j, Y g:i a' ),
+                'day'          => My_IAPSNJ_Dates::mysql_utc_display( (string) $r['created_at'], 'Y-m-d' ),
+                'ts'           => My_IAPSNJ_Dates::mysql_utc_to_ts( (string) $r['created_at'] ),
+                'cents'        => (int) $r['total'],
+                'currency'     => (string) $r['currency'],
+                'gateway'      => (string) $r['payment_method'],
+                'payment_status' => (string) $r['payment_status'],
                 'name'         => $name,
                 'email'        => (string) $r['email'],
                 'items'        => $items[ $oid ] ?? [],
@@ -332,6 +344,94 @@ final class My_IAPSNJ_Payments {
                 'charge_id'    => $charge,
                 'stripe_url'   => self::stripe_url( $charge, (string) $r['mode'] ),
             ];
+        }
+        return $out;
+    }
+
+    // -----------------------------------------------------------------------
+    // Recent activity
+    // -----------------------------------------------------------------------
+
+    /** Days the Recent Activity tab looks back. */
+    const RECENT_DAYS = 30;
+
+    /** Pages of 200 read from each source before the list is cut off (a month of a membership society is far below this). */
+    const RECENT_MAX_PAGES = 5;
+
+    /**
+     * Every payment of the last $days days, whatever the method: card (any
+     * gateway) and checks, cash and Venmo, newest first. A payment's date is
+     * the one the Stripe and Manual Payments tabs show: the charge time of a
+     * card, the deposit / received date of a manual payment. The window starts
+     * at midnight (site time) $days days ago and has no upper bound, so a
+     * payment dated ahead is not hidden. Refunded payments are listed with
+     * their status; a fully refunded one is left out of the total.
+     *
+     * @return array{rows:array<int,array>,count:int,sum_cents:int,currency:string,refunded:int,by_method:array<string,array{n:int,cents:int}>,since:string,days:int,truncated:bool}
+     */
+    public static function recent( int $days = self::RECENT_DAYS ): array {
+        $days  = max( 1, $days );
+        $since = wp_date( 'Y-m-d', time() - $days * DAY_IN_SECONDS );
+        $out   = [ 'rows' => [], 'count' => 0, 'sum_cents' => 0, 'currency' => '', 'refunded' => 0, 'by_method' => [], 'since' => $since, 'days' => $days, 'truncated' => false ];
+        if ( ! My_IAPSNJ_Membership::is_available() ) {
+            return $out;
+        }
+
+        $rows = [];
+        $sources = [
+            [ 'card',   static function ( int $page ) use ( $since ) { return self::stripe( [ 'gateway' => 'any', 'from' => $since, 'per_page' => 200, 'paged' => $page ] ); } ],
+            [ 'manual', static function ( int $page ) use ( $since ) { return self::manual( [ 'from' => $since, 'per_page' => 200, 'paged' => $page ] ); } ],
+        ];
+        foreach ( $sources as [ $kind, $fetch ] ) {
+            for ( $page = 1; ; $page++ ) {
+                $result = $fetch( $page );
+                foreach ( $result['rows'] as $r ) {
+                    $r['kind'] = $kind;
+                    $rows[]    = $r;
+                }
+                if ( $result['paged'] >= $result['pages'] ) {
+                    break;
+                }
+                if ( $page >= self::RECENT_MAX_PAGES ) {
+                    $out['truncated'] = true;
+                    break;
+                }
+            }
+        }
+
+        usort( $rows, static function ( array $a, array $b ): int {
+            return [ $b['day'], (int) ( $b['ts'] ?? 0 ), $b['order_id'] ] <=> [ $a['day'], (int) ( $a['ts'] ?? 0 ), $a['order_id'] ];
+        } );
+
+        foreach ( $rows as $r ) {
+            $is_card = $r['kind'] === 'card';
+            $gateway = $is_card ? (string) ( $r['gateway'] ?? '' ) : '';
+            $method  = $is_card ? self::label( $gateway !== '' ? $gateway : 'card' ) : (string) $r['method'];
+            $out['rows'][] = [
+                'order_id'       => (int) $r['order_id'],
+                'order_url'      => (string) $r['order_url'],
+                'date'           => $is_card ? (string) $r['date'] : (string) $r['paid_on'],
+                'name'           => (string) $r['name'],
+                'email'          => (string) $r['email'],
+                'items'          => (array) $r['items'],
+                'method'         => $method,
+                'reference'      => $is_card ? (string) $r['charge_id'] : (string) $r['reference'],
+                'reference_url'  => $is_card ? (string) $r['stripe_url'] : '',
+                'amount'         => (string) $r['amount'],
+                'status'         => (string) $r['status'],
+                'refunded'       => (bool) $r['refunded'],
+                'renewal'        => $is_card && ! empty( $r['renewal'] ),
+                'entered'        => ! $is_card && ! empty( $r['entered'] ),
+            ];
+            $out['currency'] = $out['currency'] !== '' ? $out['currency'] : (string) $r['currency'];
+            if ( (string) $r['payment_status'] === 'refunded' ) {
+                $out['refunded']++;
+                continue;
+            }
+            $out['count']++;
+            $out['sum_cents'] += (int) $r['cents'];
+            $out['by_method'][ $method ]['n']     = ( $out['by_method'][ $method ]['n'] ?? 0 ) + 1;
+            $out['by_method'][ $method ]['cents'] = ( $out['by_method'][ $method ]['cents'] ?? 0 ) + (int) $r['cents'];
         }
         return $out;
     }

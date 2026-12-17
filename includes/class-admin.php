@@ -10,7 +10,8 @@
  *                         Active, Lapsed (grace period, expiry Preview / Apply), Reports
  *    Payments             tabs: Record Payment (check / cash / Venmo, no website order),
  *                         Open Invoices (unpaid check orders, batch mark paid),
- *                         Manual Payments (log of check / cash / Venmo payments), Stripe Payments
+ *                         Manual Payments (log of check / cash / Venmo payments), Stripe Payments,
+ *                         Recent Activity (every payment of the last 30 days)
  *    Notes Search         FluentCRM notes search with inline tagging
  *  Reports
  *    Generate             full current membership count; renewal / type / freshly paid filters; list, CSV, labels
@@ -564,7 +565,7 @@ class My_IAPSNJ_Admin {
     }
 
     // -----------------------------------------------------------------------
-    // Page: Membership → Payments (Record Payment, Open Invoices, Manual Payments, Stripe Payments)
+    // Page: Membership → Payments (Record Payment, Open Invoices, Manual Payments, Stripe Payments, Recent Activity)
     // -----------------------------------------------------------------------
 
     public function render_payments_page(): void {
@@ -574,11 +575,15 @@ class My_IAPSNJ_Admin {
             'invoices' => __( 'Open Invoices', 'my-iapsnj' ),
             'log'      => __( 'Manual Payments', 'my-iapsnj' ),
             'stripe'   => __( 'Stripe Payments', 'my-iapsnj' ),
+            'recent'   => __( 'Recent Activity', 'my-iapsnj' ),
         ];
         $tab = $this->current_tab( $tabs, 'record' );
         $this->page_header( __( 'Payments', 'my-iapsnj' ) );
         $this->tab_nav( 'my-iapsnj-payments', $tabs, $tab );
         switch ( $tab ) {
+            case 'recent':
+                $this->render_recent_tab();
+                break;
             case 'invoices':
                 $this->render_invoices_tab();
                 break;
@@ -899,6 +904,92 @@ class My_IAPSNJ_Admin {
                         ] ) ); ?>
                     </div></div>
                 <?php endif; ?>
+            <?php endif; ?>
+        </div>
+        <?php
+    }
+
+    /**
+     * Recent Activity: every payment of the last 30 days, card and manual
+     * together, newest first (My_IAPSNJ_Payments::recent()).
+     */
+    private function render_recent_tab(): void {
+        $this->description( sprintf(
+            /* translators: %d: number of days */
+            __( 'Every payment of the last %d days in one list: card, check, cash and Venmo, newest first. A payment carries the date shown on the Stripe Payments and Manual Payments tabs (the charge time of a card, the deposit or received date of a check, cash or Venmo payment).', 'my-iapsnj' ),
+            My_IAPSNJ_Payments::RECENT_DAYS
+        ) );
+        if ( ! My_IAPSNJ_Membership::is_available() ) {
+            echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
+            return;
+        }
+        $result = My_IAPSNJ_Payments::recent();
+        $money  = static function ( int $cents, string $currency ): string {
+            return html_entity_decode( My_IAPSNJ_Membership::format_money( $cents, $currency ), ENT_QUOTES, 'UTF-8' );
+        };
+        $parts = [];
+        foreach ( $result['by_method'] as $label => $m ) {
+            $parts[] = sprintf( '%1$s: %2$s (%3$s)', $label, number_format_i18n( $m['n'] ), $money( $m['cents'], $result['currency'] ) );
+        }
+        ?>
+        <div class="fcrm-section">
+            <p class="fcrm-muted"><?php
+                echo esc_html( sprintf(
+                    /* translators: 1: number of payments, 2: total, 3: first day of the window, 4: number of days */
+                    _n( '%1$s payment · %2$s since %3$s (last %4$d days)', '%1$s payments · %2$s since %3$s (last %4$d days)', $result['count'], 'my-iapsnj' ),
+                    number_format_i18n( $result['count'] ),
+                    $money( $result['sum_cents'], $result['currency'] ),
+                    My_IAPSNJ_Dates::ymd_display( $result['since'] ),
+                    $result['days']
+                ) );
+                if ( $result['refunded'] ) {
+                    echo esc_html( ' · ' . sprintf(
+                        /* translators: %s: number of fully refunded payments left out of the total */
+                        _n( '%s fully refunded payment not counted', '%s fully refunded payments not counted', $result['refunded'], 'my-iapsnj' ),
+                        number_format_i18n( $result['refunded'] )
+                    ) );
+                }
+            ?></p>
+            <?php if ( $parts ) : ?>
+                <p class="fcrm-muted"><?php echo esc_html( implode( ' · ', $parts ) ); ?></p>
+            <?php endif; ?>
+            <?php if ( $result['truncated'] ) : ?>
+                <p><span class="fcrm-badge fcrm-badge-warn"><?php esc_html_e( 'Partial list', 'my-iapsnj' ); ?></span> <?php esc_html_e( 'There are more payments than this tab reads at once. Use the Stripe Payments or Manual Payments tab, with a date filter, for the rest.', 'my-iapsnj' ); ?></p>
+            <?php endif; ?>
+            <?php if ( ! $result['rows'] ) : ?>
+                <p><?php
+                    echo esc_html( sprintf(
+                        /* translators: %d: number of days */
+                        __( 'No payments in the last %d days.', 'my-iapsnj' ),
+                        $result['days']
+                    ) );
+                ?></p>
+            <?php else : ?>
+                <table class="widefat striped">
+                    <thead><tr>
+                        <th><?php esc_html_e( 'Date', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Order', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Member', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Items', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Method', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Reference', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ( $result['rows'] as $r ) : ?>
+                        <tr>
+                            <td><?php echo esc_html( $r['date'] ); ?></td>
+                            <td><a href="<?php echo esc_url( $r['order_url'] ); ?>">#<?php echo (int) $r['order_id']; ?></a><?php if ( $r['renewal'] ) : ?> <span class="fcrm-badge"><?php esc_html_e( 'renewal', 'my-iapsnj' ); ?></span><?php endif; ?>
+                                <?php if ( $r['entered'] ) : ?><br><small class="fcrm-muted"><?php esc_html_e( 'entered by hand', 'my-iapsnj' ); ?></small><?php endif; ?></td>
+                            <td><?php echo esc_html( $r['name'] !== '' ? $r['name'] : $r['email'] ); ?><?php if ( $r['name'] !== '' ) : ?><br><small class="fcrm-muted"><?php echo esc_html( $r['email'] ); ?></small><?php endif; ?></td>
+                            <td><?php echo esc_html( implode( '; ', $r['items'] ) ); ?></td>
+                            <td><?php echo esc_html( $r['method'] ); ?></td>
+                            <td><?php if ( $r['reference_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['reference_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['reference'] ); ?></a><?php else : ?><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?><?php endif; ?></td>
+                            <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
             <?php endif; ?>
         </div>
         <?php
