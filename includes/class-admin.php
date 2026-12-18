@@ -401,6 +401,7 @@ class My_IAPSNJ_Admin {
                 'confirmPaid' => __( 'Mark the selected orders as PAID? This applies Paid-YYYY tags and sends receipts. It cannot be undone from here (use a FluentCart refund).', 'my-iapsnj' ),
                 'confirmRecord' => __( 'Create and pay a FluentCart order for this member?', 'my-iapsnj' ),
                 'confirmRetry'  => __( 'Retry applying this paid order to the member? This runs the same membership update as a new payment: tags, member type, paid-through date, and the welcome / renewal and staff emails, counted from the original payment date.', 'my-iapsnj' ),
+                'confirmRetag'  => __( 'Re-attach the tags that are missing from this member\'s CRM contact? Nothing else is changed and no emails are sent.', 'my-iapsnj' ),
                 'retrying'      => __( 'Retrying…', 'my-iapsnj' ),
                 'confirmApply'  => __( 'APPLY this step? Changes will be written to FluentCRM. Run a dry run first.', 'my-iapsnj' ),
                 'selectMember'  => __( 'Pick a member from the search results first.', 'my-iapsnj' ),
@@ -756,14 +757,16 @@ class My_IAPSNJ_Admin {
     }
 
     /**
-     * The Membership cell of the Manual Payments and Recent Activity tables:
-     * what a payment did to the member (My_IAPSNJ_Payments::membership_status()).
+     * The Membership cell of the Manual Payments, Stripe Payments and Recent
+     * Activity tables: what a payment did to the member
+     * (My_IAPSNJ_Payments::membership_status()).
      *
-     * @param array{state:string,text:string,detail:string} $ms
-     * @param int  $order_id  FluentCart order of the row (for the Retry button)
-     * @param bool $can_retry Offer Retry on a "Not applied" row (false for a refunded order)
+     * @param array{state:string,text:string,detail:string,action?:string} $ms
+     * @param int  $order_id  FluentCart order of the row (for the button)
+     * @param bool $can_retry Offer the button on a row that needs it (false for a refunded order)
      */
     private function membership_cell( array $ms, int $order_id = 0, bool $can_retry = false ): void {
+        $action = (string) ( $ms['action'] ?? '' );
         if ( $ms['state'] === 'warn' ) {
             echo '<span class="fcrm-badge fcrm-badge-warn">' . esc_html( $ms['text'] ) . '</span>';
         } elseif ( $ms['state'] === 'reverted' ) {
@@ -774,12 +777,13 @@ class My_IAPSNJ_Admin {
         if ( $ms['detail'] !== '' ) {
             echo '<br><small class="fcrm-muted">' . esc_html( $ms['detail'] ) . '</small>';
         }
-        if ( $ms['state'] === 'warn' ) {
+        if ( $ms['state'] === 'warn' && $action !== 'retag' ) {
             echo '<br><small class="fcrm-muted">' . esc_html__( 'See the order\'s activity log.', 'my-iapsnj' ) . '</small>';
-            if ( $can_retry && $order_id > 0 ) {
-                echo '<br><button type="button" class="button button-small fcrm-retry-membership" data-order-id="' . (int) $order_id . '">' . esc_html__( 'Retry', 'my-iapsnj' ) . '</button>'
-                    . ' <span class="fcrm-retry-result" aria-live="polite"></span>';
-            }
+        }
+        if ( $action !== '' && $can_retry && $order_id > 0 ) {
+            $label = $action === 'retag' ? __( 'Re-attach tags', 'my-iapsnj' ) : __( 'Retry', 'my-iapsnj' );
+            echo '<br><button type="button" class="button button-small fcrm-retry-membership" data-order-id="' . (int) $order_id . '" data-action="' . esc_attr( $action ) . '">' . esc_html( $label ) . '</button>'
+                . ' <span class="fcrm-retry-result" aria-live="polite"></span>';
         }
     }
 
@@ -788,7 +792,7 @@ class My_IAPSNJ_Admin {
      * be looked up by member, check number or reference.
      */
     private function render_manual_log_tab(): void {
-        $this->description( __( 'Every payment that did not go through the card checkout: checks (recorded here or marked paid from Open Invoices), cash in person and Venmo. Search by member, check number or Venmo transaction ID. The Membership column shows what each payment did to the member, or flags a payment that was recorded but did not update the CRM.', 'my-iapsnj' ) );
+        $this->description( __( 'Every payment that did not go through the card checkout: checks (recorded here or marked paid from Open Invoices), cash in person and Venmo. Search by member, check number or Venmo transaction ID. The Membership column shows what each payment did to the member, and flags a payment that was recorded but did not update the CRM or whose tags are no longer on the member\'s contact.', 'my-iapsnj' ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
             echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
             return;
@@ -881,7 +885,7 @@ class My_IAPSNJ_Admin {
      * FluentCart's own checkout (new members, renewals), newest first.
      */
     private function render_stripe_tab(): void {
-        $this->description( __( 'Every payment taken by card through the site\'s own checkout (Stripe), newest first. Checks, cash and Venmo are not listed here: they are recorded by hand, under Record Payment and Open Invoices. The Membership column shows what each payment did to the member, or flags one that was paid but did not update the CRM.', 'my-iapsnj' ) );
+        $this->description( __( 'Every payment taken by card through the site\'s own checkout (Stripe), newest first. Checks, cash and Venmo are not listed here: they are recorded by hand, under Record Payment and Open Invoices. The Membership column shows what each payment did to the member, or flags one that was paid but did not update the CRM or whose tags are no longer on the member\'s contact.', 'my-iapsnj' ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
             echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
             return;
@@ -965,7 +969,7 @@ class My_IAPSNJ_Admin {
     private function render_recent_tab(): void {
         $this->description( sprintf(
             /* translators: %d: number of days */
-            __( 'Every payment of the last %d days in one list: card, check, cash and Venmo, newest first. A payment carries the date shown on the Stripe Payments and Manual Payments tabs (the charge time of a card, the deposit or received date of a check, cash or Venmo payment). The Membership column shows what each payment did to the member, or flags one that was recorded but did not update the CRM.', 'my-iapsnj' ),
+            __( 'Every payment of the last %d days in one list: card, check, cash and Venmo, newest first. A payment carries the date shown on the Stripe Payments and Manual Payments tabs (the charge time of a card, the deposit or received date of a check, cash or Venmo payment). The Membership column shows what each payment did to the member, or flags one that was recorded but did not update the CRM or whose tags are no longer on the member\'s contact.', 'my-iapsnj' ),
             My_IAPSNJ_Payments::RECENT_DAYS
         ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {

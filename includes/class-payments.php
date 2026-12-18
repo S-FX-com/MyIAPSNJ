@@ -179,6 +179,7 @@ final class My_IAPSNJ_Payments {
             My_IAPSNJ_Membership::META_SKIPPED,
             My_IAPSNJ_Membership::META_REFUNDED,
         ] );
+        $statuses = self::membership_statuses( $order_ids, $metas );
         foreach ( $rows as $r ) {
             $oid    = (int) $r['id'];
             $m      = $metas[ $oid ] ?? [];
@@ -202,7 +203,7 @@ final class My_IAPSNJ_Payments {
                 'refunded'  => in_array( (string) $r['payment_status'], [ 'refunded', 'partially_refunded' ], true ),
                 'entered'   => My_IAPSNJ_Membership::is_manual_source( $source ),
                 'note'      => (string) $r['note'],
-                'membership' => self::membership_status( $m ),
+                'membership' => $statuses[ $oid ],
             ];
         }
         return $out;
@@ -210,52 +211,156 @@ final class My_IAPSNJ_Payments {
 
     /**
      * What a paid order did to the member, read from the order meta the
-     * membership update leaves behind (see My_IAPSNJ_Membership::apply_paid_order).
+     * membership update leaves behind (see My_IAPSNJ_Membership::apply_paid_order),
+     * and checked against the contact's tags as they are now.
      *
-     * state: 'applied' (member type / paid_through set, tags added), 'reverted'
-     * (applied, then fully refunded), 'skipped' (not a membership product:
-     * nothing wrong) or 'warn' (paid, but the CRM was not updated, or nothing
-     * is on record: look at the order's activity log).
+     * state: 'applied' (member type / paid_through set, tags on the contact),
+     * 'reverted' (applied, then fully refunded), 'skipped' (not a membership
+     * product: nothing wrong) or 'warn' (paid, but the CRM was not updated,
+     * nothing is on record, or a tag the payment added is not on the contact).
      *
-     * @param array<string,string> $m order meta by key (see order_meta())
-     * @return array{state:string,text:string,detail:string}
+     * action: what the Retry button of the row does: 'retry' (run the whole
+     * update again), 'retag' (re-attach the missing tags) or '' (no button).
+     *
+     * @param array<string,string> $m    order meta by key (see order_meta())
+     * @param string[]|null        $live Which of the payment's tags the contact has now;
+     *                                   null = not looked up (the tags the update recorded as missing are used)
+     * @return array{state:string,text:string,detail:string,action:string}
      */
-    public static function membership_status( array $m ): array {
-        $raw     = (string) ( $m[ My_IAPSNJ_Membership::META_APPLIED ] ?? '' );
-        $applied = $raw !== '' ? json_decode( $raw, true ) : null;
-        if ( $raw !== '' && ! is_array( $applied ) ) {
-            $applied = maybe_unserialize( $raw );
-        }
+    public static function membership_status( array $m, ?array $live = null ): array {
+        $applied = self::applied_meta( $m );
         if ( is_array( $applied ) ) {
             $type = (string) ( $applied['member_type'] ?? '' );
             $pt   = My_IAPSNJ_Dates::ymd( (string) ( $applied['paid_through'] ?? '' ) );
             $text = $type . ( $pt !== ''
                 ? ' · ' . sprintf( /* translators: %s: date */ __( 'through %s', 'my-iapsnj' ), My_IAPSNJ_Dates::ymd_display( $pt ) )
                 : ' · ' . __( 'no expiry', 'my-iapsnj' ) );
-            $titles = [];
-            foreach ( (array) ( $applied['tags_added'] ?? [] ) as $slug ) {
-                $slug     = (string) $slug;
-                $year     = My_IAPSNJ_Schema::year_from_paid_slug( $slug );
-                $statics  = My_IAPSNJ_Schema::static_tags();
-                $titles[] = $year ? My_IAPSNJ_Schema::paid_tag_title( $year ) : ( $statics[ $slug ] ?? $slug );
+            if ( ! empty( $m[ My_IAPSNJ_Membership::META_REFUNDED ] ) ) {
+                return [ 'state' => 'reverted', 'text' => __( 'Reverted by a full refund', 'my-iapsnj' ), 'detail' => $text, 'action' => '' ];
             }
+            $expected = My_IAPSNJ_Schema::payment_tag_slugs( (array) ( $applied['years'] ?? [] ), $type );
+            $missing  = $live !== null
+                ? array_values( array_diff( $expected, $live ) )
+                : array_values( array_map( 'strval', (array) ( $applied['tags_missing'] ?? [] ) ) );
+            if ( $missing ) {
+                return [
+                    'state'  => 'warn',
+                    'text'   => __( 'Tag missing', 'my-iapsnj' ),
+                    'detail' => sprintf( /* translators: %s: tag names */ __( 'Not on the contact: %s', 'my-iapsnj' ), implode( ', ', array_map( [ 'My_IAPSNJ_Schema', 'tag_title' ], $missing ) ) ),
+                    'action' => 'retag',
+                ];
+            }
+            $titles = array_map( [ 'My_IAPSNJ_Schema', 'tag_title' ], array_map( 'strval', (array) ( $applied['tags_added'] ?? [] ) ) );
             $detail = $titles
                 ? sprintf( /* translators: %s: tag names */ __( 'Tags added: %s', 'my-iapsnj' ), implode( ', ', $titles ) )
                 : __( 'No new tags (already on the contact)', 'my-iapsnj' );
-            if ( ! empty( $m[ My_IAPSNJ_Membership::META_REFUNDED ] ) ) {
-                return [ 'state' => 'reverted', 'text' => __( 'Reverted by a full refund', 'my-iapsnj' ), 'detail' => $text ];
-            }
-            return [ 'state' => 'applied', 'text' => $text, 'detail' => $detail ];
+            return [ 'state' => 'applied', 'text' => $text, 'detail' => $detail, 'action' => '' ];
         }
         $reason = My_IAPSNJ_Membership::not_applied_reason( (string) ( $m[ My_IAPSNJ_Membership::META_SKIPPED ] ?? '' ) );
         if ( $reason['expected'] ) {
-            return [ 'state' => 'skipped', 'text' => $reason['text'], 'detail' => '' ];
+            return [ 'state' => 'skipped', 'text' => $reason['text'], 'detail' => '', 'action' => '' ];
         }
         return [
             'state'  => 'warn',
             'text'   => __( 'Not applied', 'my-iapsnj' ),
             'detail' => ucfirst( $reason['text'] ),
+            'action' => 'retry',
         ];
+    }
+
+    /**
+     * The order's META_APPLIED as an array (it is stored as JSON), or null.
+     *
+     * @param array<string,string> $m
+     */
+    private static function applied_meta( array $m ): ?array {
+        $raw     = (string) ( $m[ My_IAPSNJ_Membership::META_APPLIED ] ?? '' );
+        $applied = $raw !== '' ? json_decode( $raw, true ) : null;
+        if ( $raw !== '' && ! is_array( $applied ) ) {
+            $applied = maybe_unserialize( $raw );
+        }
+        return is_array( $applied ) ? $applied : null;
+    }
+
+    /**
+     * membership_status() of many orders, with the contacts' tags read in
+     * one query for the whole list.
+     *
+     * @param int[]                            $order_ids
+     * @param array<int,array<string,string>>  $metas     order_meta() of these orders
+     * @return array<int,array{state:string,text:string,detail:string,action:string}>
+     */
+    private static function membership_statuses( array $order_ids, array $metas ): array {
+        $wanted = []; // order id => [ contact id, tags the payment should have put on it ]
+        foreach ( $order_ids as $oid ) {
+            $m       = $metas[ $oid ] ?? [];
+            $applied = self::applied_meta( $m );
+            if ( ! $applied || ! empty( $m[ My_IAPSNJ_Membership::META_REFUNDED ] ) ) {
+                continue;
+            }
+            $sid   = (int) ( $applied['subscriber_id'] ?? 0 );
+            $slugs = My_IAPSNJ_Schema::payment_tag_slugs( (array) ( $applied['years'] ?? [] ), (string) ( $applied['member_type'] ?? '' ) );
+            if ( $sid > 0 && $slugs ) {
+                $wanted[ (int) $oid ] = [ $sid, $slugs ];
+            }
+        }
+        $live = self::contact_tags( $wanted );
+        $out  = [];
+        foreach ( $order_ids as $oid ) {
+            $oid         = (int) $oid;
+            $out[ $oid ] = self::membership_status( $metas[ $oid ] ?? [], $live[ $oid ] ?? null );
+        }
+        return $out;
+    }
+
+    /**
+     * Which of the wanted tags each order's contact has right now.
+     *
+     * @param array<int,array{0:int,1:string[]}> $wanted order id => [ contact id, tag slugs ]
+     * @return array<int,string[]> order id => the slugs the contact has; an order is left out
+     *                             when the lookup failed (the caller then relies on what the update recorded)
+     */
+    private static function contact_tags( array $wanted ): array {
+        if ( ! $wanted ) {
+            return [];
+        }
+        try {
+            global $wpdb;
+            $subscriber_ids = array_values( array_unique( array_column( $wanted, 0 ) ) );
+            $slugs          = array_values( array_unique( array_merge( ...array_column( $wanted, 1 ) ) ) );
+
+            $tag_slug = []; // tag id => slug; a tag that does not exist is simply on nobody
+            foreach ( \FluentCrm\App\Models\Tag::whereIn( 'slug', $slugs )->get() as $tag ) {
+                $tag_slug[ (int) $tag->id ] = (string) $tag->slug;
+            }
+            $have = []; // contact id => [ slug => true ]
+            if ( $tag_slug ) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                $rows = $wpdb->get_results( $wpdb->prepare(
+                    "SELECT subscriber_id, object_id FROM {$wpdb->prefix}fc_subscriber_pivot
+                     WHERE object_type = %s
+                     AND subscriber_id IN (" . implode( ', ', array_fill( 0, count( $subscriber_ids ), '%d' ) ) . ')
+                     AND object_id IN (' . implode( ', ', array_fill( 0, count( $tag_slug ), '%d' ) ) . ')',
+                    array_merge( [ 'FluentCrm\App\Models\Tag' ], $subscriber_ids, array_keys( $tag_slug ) )
+                ), ARRAY_A );
+                foreach ( (array) $rows as $r ) {
+                    $slug = $tag_slug[ (int) $r['object_id'] ] ?? '';
+                    if ( $slug !== '' ) {
+                        $have[ (int) $r['subscriber_id'] ][ $slug ] = true;
+                    }
+                }
+            }
+            $out = [];
+            foreach ( $wanted as $oid => [ $sid, $order_slugs ] ) {
+                $out[ $oid ] = array_values( array_filter( $order_slugs, static function ( $slug ) use ( $have, $sid ) {
+                    return isset( $have[ $sid ][ $slug ] );
+                } ) );
+            }
+            return $out;
+        } catch ( \Throwable $e ) {
+            error_log( 'My IAPSNJ: could not read contact tags for the payment list: ' . $e->getMessage() );
+            return [];
+        }
     }
 
     /**
@@ -378,6 +483,7 @@ final class My_IAPSNJ_Payments {
         $metas     = ! empty( $args['membership'] )
             ? self::order_meta( $order_ids, [ My_IAPSNJ_Membership::META_APPLIED, My_IAPSNJ_Membership::META_SKIPPED, My_IAPSNJ_Membership::META_REFUNDED ] )
             : null;
+        $statuses  = $metas !== null ? self::membership_statuses( $order_ids, $metas ) : [];
         foreach ( $rows as $r ) {
             $oid   = (int) $r['order_id'];
             $name  = trim( (string) $r['first_name'] . ' ' . (string) $r['last_name'] );
@@ -401,7 +507,7 @@ final class My_IAPSNJ_Payments {
                 'renewal'      => (string) $r['order_type'] === 'renewal',
                 'charge_id'    => $charge,
                 'stripe_url'   => self::stripe_url( $charge, (string) $r['mode'] ),
-            ] + ( $metas !== null ? [ 'membership' => self::membership_status( $metas[ $oid ] ?? [] ) ] : [] );
+            ] + ( $metas !== null ? [ 'membership' => $statuses[ $oid ] ] : [] );
         }
         return $out;
     }
