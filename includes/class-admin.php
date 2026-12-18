@@ -226,14 +226,27 @@ class My_IAPSNJ_Admin {
     }
 
     /**
+     * The section navigation of a page: a column of links on the left, with
+     * the page's content in the column beside it. Opens the layout; every
+     * caller closes it with tab_nav_end() after the content.
+     *
      * @param array<string,string> $tabs slug => label
      */
     private function tab_nav( string $page, array $tabs, string $current ): void {
-        echo '<nav class="nav-tab-wrapper my-iapsnj-tabs" aria-label="' . esc_attr__( 'Sections', 'my-iapsnj' ) . '">';
+        echo '<div class="my-iapsnj-layout">';
+        echo '<nav class="my-iapsnj-sidenav" aria-label="' . esc_attr__( 'Sections', 'my-iapsnj' ) . '">';
         foreach ( $tabs as $slug => $label ) {
-            echo '<a href="' . esc_url( self::page_url( $page, $slug ) ) . '" class="nav-tab' . ( $slug === $current ? ' nav-tab-active' : '' ) . '"' . ( $slug === $current ? ' aria-current="page"' : '' ) . '>' . esc_html( $label ) . '</a>';
+            echo '<a href="' . esc_url( self::page_url( $page, $slug ) ) . '"' . ( $slug === $current ? ' class="is-active" aria-current="page"' : '' ) . '>' . esc_html( $label ) . '</a>';
         }
         echo '</nav>';
+        echo '<div class="my-iapsnj-main">';
+    }
+
+    /**
+     * Close the layout tab_nav() opened (content column, then the layout).
+     */
+    private function tab_nav_end(): void {
+        echo '</div></div>';
     }
 
     private function description( string $text ): void {
@@ -456,6 +469,7 @@ class My_IAPSNJ_Admin {
             default:
                 $this->render_summary_tab();
         }
+        $this->tab_nav_end();
         echo '</div>';
     }
 
@@ -598,6 +612,7 @@ class My_IAPSNJ_Admin {
             default:
                 $this->render_record_tab();
         }
+        $this->tab_nav_end();
         echo '</div>';
     }
 
@@ -1066,6 +1081,7 @@ class My_IAPSNJ_Admin {
             default:
                 $this->render_roles_tab();
         }
+        $this->tab_nav_end();
         echo '</div>';
         // Bookmarks from before 4.39 (…my-iapsnj-sync#schema) go to the Toolkit tab that holds the section.
         $moved = [
@@ -1341,6 +1357,7 @@ class My_IAPSNJ_Admin {
             default:
                 $this->render_phones_tab();
         }
+        $this->tab_nav_end();
         echo '</div>';
     }
 
