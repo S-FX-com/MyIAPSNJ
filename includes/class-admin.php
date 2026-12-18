@@ -10,7 +10,8 @@
  *                         Active, Lapsed (grace period, expiry Preview / Apply), Reports
  *    Payments             tabs: Record Payment (check / cash / Venmo, no website order),
  *                         Open Invoices (unpaid check orders, batch mark paid),
- *                         Manual Payments (log of check / cash / Venmo payments), Stripe Payments
+ *                         Manual Payments (log of check / cash / Venmo payments), Stripe Payments,
+ *                         Recent Activity (every payment of the last 30 days)
  *    Notes Search         FluentCRM notes search with inline tagging
  *  Reports
  *    Generate             full current membership count; renewal / type / freshly paid filters; list, CSV, labels
@@ -63,7 +64,7 @@ class My_IAPSNJ_Admin {
             'save_settings', 'save_checkout_fields', 'import_field_options',
             'checkout_form_create', 'checkout_form_duplicate', 'checkout_form_delete', 'checkout_forms_assign',
             'search_notes', 'get_tags', 'assign_tag',
-            'checks_list', 'checks_mark_paid', 'search_members', 'record_payment',
+            'checks_list', 'checks_mark_paid', 'retry_membership', 'search_members', 'record_payment',
             'save_products', 'apply_offline_labels', 'ensure_schema', 'run_expiry', 'normalize_phones', 'normalize_names', 'send_test_email', 'send_test_notification',
             'migration_run', 'export_orders', 'download_export', 'report',
         ];
@@ -386,6 +387,8 @@ class My_IAPSNJ_Admin {
                 'noRows'     => __( 'Nothing to show.', 'my-iapsnj' ),
                 'confirmPaid' => __( 'Mark the selected orders as PAID? This applies Paid-YYYY tags and sends receipts. It cannot be undone from here (use a FluentCart refund).', 'my-iapsnj' ),
                 'confirmRecord' => __( 'Create and pay a FluentCart order for this member?', 'my-iapsnj' ),
+                'confirmRetry'  => __( 'Retry applying this paid order to the member? This runs the same membership update as a new payment: tags, member type, paid-through date, and the welcome / renewal and staff emails, counted from the original payment date.', 'my-iapsnj' ),
+                'retrying'      => __( 'Retrying…', 'my-iapsnj' ),
                 'confirmApply'  => __( 'APPLY this step? Changes will be written to FluentCRM. Run a dry run first.', 'my-iapsnj' ),
                 'selectMember'  => __( 'Pick a member from the search results first.', 'my-iapsnj' ),
                 'formName'      => __( 'Name of the new checkout form:', 'my-iapsnj' ),
@@ -564,7 +567,7 @@ class My_IAPSNJ_Admin {
     }
 
     // -----------------------------------------------------------------------
-    // Page: Membership → Payments (Record Payment, Open Invoices, Manual Payments, Stripe Payments)
+    // Page: Membership → Payments (Record Payment, Open Invoices, Manual Payments, Stripe Payments, Recent Activity)
     // -----------------------------------------------------------------------
 
     public function render_payments_page(): void {
@@ -574,11 +577,15 @@ class My_IAPSNJ_Admin {
             'invoices' => __( 'Open Invoices', 'my-iapsnj' ),
             'log'      => __( 'Manual Payments', 'my-iapsnj' ),
             'stripe'   => __( 'Stripe Payments', 'my-iapsnj' ),
+            'recent'   => __( 'Recent Activity', 'my-iapsnj' ),
         ];
         $tab = $this->current_tab( $tabs, 'record' );
         $this->page_header( __( 'Payments', 'my-iapsnj' ) );
         $this->tab_nav( 'my-iapsnj-payments', $tabs, $tab );
         switch ( $tab ) {
+            case 'recent':
+                $this->render_recent_tab();
+                break;
             case 'invoices':
                 $this->render_invoices_tab();
                 break;
@@ -734,11 +741,39 @@ class My_IAPSNJ_Admin {
     }
 
     /**
+     * The Membership cell of the Manual Payments and Recent Activity tables:
+     * what a payment did to the member (My_IAPSNJ_Payments::membership_status()).
+     *
+     * @param array{state:string,text:string,detail:string} $ms
+     * @param int  $order_id  FluentCart order of the row (for the Retry button)
+     * @param bool $can_retry Offer Retry on a "Not applied" row (false for a refunded order)
+     */
+    private function membership_cell( array $ms, int $order_id = 0, bool $can_retry = false ): void {
+        if ( $ms['state'] === 'warn' ) {
+            echo '<span class="fcrm-badge fcrm-badge-warn">' . esc_html( $ms['text'] ) . '</span>';
+        } elseif ( $ms['state'] === 'reverted' ) {
+            echo '<span class="fcrm-badge">' . esc_html( $ms['text'] ) . '</span>';
+        } else {
+            echo esc_html( $ms['text'] );
+        }
+        if ( $ms['detail'] !== '' ) {
+            echo '<br><small class="fcrm-muted">' . esc_html( $ms['detail'] ) . '</small>';
+        }
+        if ( $ms['state'] === 'warn' ) {
+            echo '<br><small class="fcrm-muted">' . esc_html__( 'See the order\'s activity log.', 'my-iapsnj' ) . '</small>';
+            if ( $can_retry && $order_id > 0 ) {
+                echo '<br><button type="button" class="button button-small fcrm-retry-membership" data-order-id="' . (int) $order_id . '">' . esc_html__( 'Retry', 'my-iapsnj' ) . '</button>'
+                    . ' <span class="fcrm-retry-result" aria-live="polite"></span>';
+            }
+        }
+    }
+
+    /**
      * Manual Payments: the log of checks, cash and Venmo payments, so one can
      * be looked up by member, check number or reference.
      */
     private function render_manual_log_tab(): void {
-        $this->description( __( 'Every payment that did not go through the card checkout: checks (recorded here or marked paid from Open Invoices), cash in person and Venmo. Search by member, check number or Venmo transaction ID.', 'my-iapsnj' ) );
+        $this->description( __( 'Every payment that did not go through the card checkout: checks (recorded here or marked paid from Open Invoices), cash in person and Venmo. Search by member, check number or Venmo transaction ID. The Membership column shows what each payment did to the member, or flags a payment that was recorded but did not update the CRM.', 'my-iapsnj' ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
             echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
             return;
@@ -789,6 +824,7 @@ class My_IAPSNJ_Admin {
                         <th><?php esc_html_e( 'Method', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Reference', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Membership', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Note', 'my-iapsnj' ); ?></th>
                     </tr></thead>
                     <tbody>
@@ -802,6 +838,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( $r['method'] ); ?></td>
                             <td><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
+                            <td><?php $this->membership_cell( $r['membership'], (int) $r['order_id'], ! $r['refunded'] ); ?></td>
                             <td><small><?php echo esc_html( $r['note'] ); ?></small></td>
                         </tr>
                     <?php endforeach; ?>
@@ -829,7 +866,7 @@ class My_IAPSNJ_Admin {
      * FluentCart's own checkout (new members, renewals), newest first.
      */
     private function render_stripe_tab(): void {
-        $this->description( __( 'Every payment taken by card through the site\'s own checkout (Stripe), newest first. Checks, cash and Venmo are not listed here: they are recorded by hand, under Record Payment and Open Invoices.', 'my-iapsnj' ) );
+        $this->description( __( 'Every payment taken by card through the site\'s own checkout (Stripe), newest first. Checks, cash and Venmo are not listed here: they are recorded by hand, under Record Payment and Open Invoices. The Membership column shows what each payment did to the member, or flags one that was paid but did not update the CRM.', 'my-iapsnj' ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
             echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
             return;
@@ -841,7 +878,7 @@ class My_IAPSNJ_Admin {
         $from   = My_IAPSNJ_Dates::ymd( $get( 'from' ) );
         $to     = My_IAPSNJ_Dates::ymd( $get( 'to' ) );
         $search = $get( 's' );
-        $result = My_IAPSNJ_Payments::stripe( [ 'from' => $from, 'to' => $to, 's' => $search, 'paged' => max( 1, (int) $get( 'paged' ) ) ] );
+        $result = My_IAPSNJ_Payments::stripe( [ 'from' => $from, 'to' => $to, 's' => $search, 'membership' => true, 'paged' => max( 1, (int) $get( 'paged' ) ) ] );
         $filtered = $from !== '' || $to !== '' || $search !== '';
         ?>
         <div class="fcrm-section">
@@ -871,6 +908,7 @@ class My_IAPSNJ_Admin {
                         <th><?php esc_html_e( 'Items', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Status', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Membership', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Stripe', 'my-iapsnj' ); ?></th>
                     </tr></thead>
                     <tbody>
@@ -882,6 +920,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( implode( '; ', $r['items'] ) ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?></td>
                             <td><?php if ( $r['refunded'] ) : ?><span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php else : ?><?php echo esc_html( $r['status'] ); ?><?php endif; ?></td>
+                            <td><?php $this->membership_cell( $r['membership'], (int) $r['order_id'], ! $r['refunded'] ); ?></td>
                             <td><?php if ( $r['stripe_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['stripe_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['charge_id'] ); ?></a><?php else : ?><?php echo esc_html( $r['charge_id'] ); ?><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
@@ -899,6 +938,94 @@ class My_IAPSNJ_Admin {
                         ] ) ); ?>
                     </div></div>
                 <?php endif; ?>
+            <?php endif; ?>
+        </div>
+        <?php
+    }
+
+    /**
+     * Recent Activity: every payment of the last 30 days, card and manual
+     * together, newest first (My_IAPSNJ_Payments::recent()).
+     */
+    private function render_recent_tab(): void {
+        $this->description( sprintf(
+            /* translators: %d: number of days */
+            __( 'Every payment of the last %d days in one list: card, check, cash and Venmo, newest first. A payment carries the date shown on the Stripe Payments and Manual Payments tabs (the charge time of a card, the deposit or received date of a check, cash or Venmo payment). The Membership column shows what each payment did to the member, or flags one that was recorded but did not update the CRM.', 'my-iapsnj' ),
+            My_IAPSNJ_Payments::RECENT_DAYS
+        ) );
+        if ( ! My_IAPSNJ_Membership::is_available() ) {
+            echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
+            return;
+        }
+        $result = My_IAPSNJ_Payments::recent();
+        $money  = static function ( int $cents, string $currency ): string {
+            return html_entity_decode( My_IAPSNJ_Membership::format_money( $cents, $currency ), ENT_QUOTES, 'UTF-8' );
+        };
+        $parts = [];
+        foreach ( $result['by_method'] as $label => $m ) {
+            $parts[] = sprintf( '%1$s: %2$s (%3$s)', $label, number_format_i18n( $m['n'] ), $money( $m['cents'], $result['currency'] ) );
+        }
+        ?>
+        <div class="fcrm-section">
+            <p class="fcrm-muted"><?php
+                echo esc_html( sprintf(
+                    /* translators: 1: number of payments, 2: total, 3: first day of the window, 4: number of days */
+                    _n( '%1$s payment · %2$s since %3$s (last %4$d days)', '%1$s payments · %2$s since %3$s (last %4$d days)', $result['count'], 'my-iapsnj' ),
+                    number_format_i18n( $result['count'] ),
+                    $money( $result['sum_cents'], $result['currency'] ),
+                    My_IAPSNJ_Dates::ymd_display( $result['since'] ),
+                    $result['days']
+                ) );
+                if ( $result['refunded'] ) {
+                    echo esc_html( ' · ' . sprintf(
+                        /* translators: %s: number of fully refunded payments left out of the total */
+                        _n( '%s fully refunded payment not counted', '%s fully refunded payments not counted', $result['refunded'], 'my-iapsnj' ),
+                        number_format_i18n( $result['refunded'] )
+                    ) );
+                }
+            ?></p>
+            <?php if ( $parts ) : ?>
+                <p class="fcrm-muted"><?php echo esc_html( implode( ' · ', $parts ) ); ?></p>
+            <?php endif; ?>
+            <?php if ( $result['truncated'] ) : ?>
+                <p><span class="fcrm-badge fcrm-badge-warn"><?php esc_html_e( 'Partial list', 'my-iapsnj' ); ?></span> <?php esc_html_e( 'There are more payments than this tab reads at once. Use the Stripe Payments or Manual Payments tab, with a date filter, for the rest.', 'my-iapsnj' ); ?></p>
+            <?php endif; ?>
+            <?php if ( ! $result['rows'] ) : ?>
+                <p><?php
+                    echo esc_html( sprintf(
+                        /* translators: %d: number of days */
+                        __( 'No payments in the last %d days.', 'my-iapsnj' ),
+                        $result['days']
+                    ) );
+                ?></p>
+            <?php else : ?>
+                <table class="widefat striped">
+                    <thead><tr>
+                        <th><?php esc_html_e( 'Date', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Order', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Member', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Items', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Method', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Reference', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Membership', 'my-iapsnj' ); ?></th>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ( $result['rows'] as $r ) : ?>
+                        <tr>
+                            <td><?php echo esc_html( $r['date'] ); ?></td>
+                            <td><a href="<?php echo esc_url( $r['order_url'] ); ?>">#<?php echo (int) $r['order_id']; ?></a><?php if ( $r['renewal'] ) : ?> <span class="fcrm-badge"><?php esc_html_e( 'renewal', 'my-iapsnj' ); ?></span><?php endif; ?>
+                                <?php if ( $r['entered'] ) : ?><br><small class="fcrm-muted"><?php esc_html_e( 'entered by hand', 'my-iapsnj' ); ?></small><?php endif; ?></td>
+                            <td><?php echo esc_html( $r['name'] !== '' ? $r['name'] : $r['email'] ); ?><?php if ( $r['name'] !== '' ) : ?><br><small class="fcrm-muted"><?php echo esc_html( $r['email'] ); ?></small><?php endif; ?></td>
+                            <td><?php echo esc_html( implode( '; ', $r['items'] ) ); ?></td>
+                            <td><?php echo esc_html( $r['method'] ); ?></td>
+                            <td><?php if ( $r['reference_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['reference_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['reference'] ); ?></a><?php else : ?><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?><?php endif; ?></td>
+                            <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
+                            <td><?php $this->membership_cell( $r['membership'], (int) $r['order_id'], ! $r['refunded'] ); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
             <?php endif; ?>
         </div>
         <?php
@@ -2313,6 +2440,19 @@ class My_IAPSNJ_Admin {
         );
         My_IAPSNJ_Reports::flush_summary();
         wp_send_json_success( $result );
+    }
+
+    /**
+     * Retry the membership update of a paid order that was not applied
+     * (the Retry button of the Membership column).
+     */
+    public function ajax_retry_membership(): void {
+        $this->ajax_guard();
+        $order_id = (int) ( $_POST['order_id'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- ajax_guard() checks the nonce
+        if ( $order_id <= 0 ) {
+            wp_send_json_error( [ 'message' => __( 'Order not found.', 'my-iapsnj' ) ] );
+        }
+        wp_send_json_success( My_IAPSNJ_Membership::retry_order( $order_id ) );
     }
 
     public function ajax_search_members(): void {

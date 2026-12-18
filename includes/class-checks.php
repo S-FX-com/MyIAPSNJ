@@ -314,10 +314,10 @@ class My_IAPSNJ_Checks {
      * @param string $deposit_date  the date the payment counts from (a check's deposit date, the day cash / Venmo came in)
      * @param string $check_number  check number, or the receipt / Venmo reference of another method
      * @param string $method        My_IAPSNJ_Payments::METHOD_*
-     * @return array{order_id:int, ok:bool, message:string, total_cents:int, currency:string}
+     * @return array{order_id:int, ok:bool, warning:bool, message:string, total_cents:int, currency:string} warning: paid, but the membership was not applied (the message says why)
      */
     public static function mark_paid_one( int $order_id, string $deposit_date = '', string $check_number = '', string $note = '', string $method = My_IAPSNJ_Payments::METHOD_CHECK ): array {
-        $res    = [ 'order_id' => $order_id, 'ok' => false, 'message' => '', 'total_cents' => 0, 'currency' => '' ];
+        $res    = [ 'order_id' => $order_id, 'ok' => false, 'warning' => false, 'message' => '', 'total_cents' => 0, 'currency' => '' ];
         $method = My_IAPSNJ_Payments::normalize_method( $method );
         $is_check = $method === My_IAPSNJ_Payments::METHOD_CHECK;
         try {
@@ -405,9 +405,20 @@ class My_IAPSNJ_Checks {
             $res['ok']          = true;
             $res['total_cents'] = $due;
             $applied            = My_IAPSNJ_Membership::meta_array( $fresh, My_IAPSNJ_Membership::META_APPLIED );
-            $res['message']     = is_array( $applied )
-                ? sprintf( __( 'Paid. Member type %1$s, paid through %2$s.', 'my-iapsnj' ), $applied['member_type'], $applied['paid_through'] !== '' ? My_IAPSNJ_Dates::ymd_display( $applied['paid_through'] ) : '—' )
-                : __( 'Paid. (Order has no configured membership product; CRM not changed.)', 'my-iapsnj' );
+            if ( is_array( $applied ) ) {
+                $res['message'] = sprintf( __( 'Paid. Member type %1$s, paid through %2$s.', 'my-iapsnj' ), $applied['member_type'], $applied['paid_through'] !== '' ? My_IAPSNJ_Dates::ymd_display( $applied['paid_through'] ) : '—' );
+                return $res;
+            }
+            // Paid, but the CRM was not updated: say why, and flag it unless
+            // the order simply is not a membership product.
+            $reason = My_IAPSNJ_Membership::not_applied_reason( (string) $fresh->getMeta( My_IAPSNJ_Membership::META_SKIPPED, '' ) );
+            if ( $reason['expected'] ) {
+                $res['message'] = __( 'Paid. Not a membership product, so the CRM was not changed.', 'my-iapsnj' );
+            } else {
+                $res['warning'] = true;
+                /* translators: %s: reason, e.g. "the order has no customer email" */
+                $res['message'] = sprintf( __( 'Paid, but the membership was NOT applied: %s. See the order\'s activity log.', 'my-iapsnj' ), $reason['text'] );
+            }
             return $res;
         } catch ( \Throwable $e ) {
             $res['message'] = $e->getMessage();
@@ -618,6 +629,7 @@ class My_IAPSNJ_Checks {
             'method'    => $method,
             'total'     => My_IAPSNJ_Membership::format_money( (int) $order->total_amount, (string) $order->currency ),
             'applied'   => is_array( $applied ) ? $applied : null,
+            'warning'   => ! empty( $paid['warning'] ),
             'message'   => $paid['message'],
         ];
     }
