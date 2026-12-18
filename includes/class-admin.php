@@ -64,7 +64,7 @@ class My_IAPSNJ_Admin {
             'save_settings', 'save_checkout_fields', 'import_field_options',
             'checkout_form_create', 'checkout_form_duplicate', 'checkout_form_delete', 'checkout_forms_assign',
             'search_notes', 'get_tags', 'assign_tag',
-            'checks_list', 'checks_mark_paid', 'search_members', 'record_payment',
+            'checks_list', 'checks_mark_paid', 'retry_membership', 'search_members', 'record_payment',
             'save_products', 'apply_offline_labels', 'ensure_schema', 'run_expiry', 'normalize_phones', 'normalize_names', 'send_test_email', 'send_test_notification',
             'migration_run', 'export_orders', 'download_export', 'report',
         ];
@@ -387,6 +387,8 @@ class My_IAPSNJ_Admin {
                 'noRows'     => __( 'Nothing to show.', 'my-iapsnj' ),
                 'confirmPaid' => __( 'Mark the selected orders as PAID? This applies Paid-YYYY tags and sends receipts. It cannot be undone from here (use a FluentCart refund).', 'my-iapsnj' ),
                 'confirmRecord' => __( 'Create and pay a FluentCart order for this member?', 'my-iapsnj' ),
+                'confirmRetry'  => __( 'Retry applying this paid order to the member? This runs the same membership update as a new payment: tags, member type, paid-through date, and the welcome / renewal and staff emails, counted from the original payment date.', 'my-iapsnj' ),
+                'retrying'      => __( 'Retrying…', 'my-iapsnj' ),
                 'confirmApply'  => __( 'APPLY this step? Changes will be written to FluentCRM. Run a dry run first.', 'my-iapsnj' ),
                 'selectMember'  => __( 'Pick a member from the search results first.', 'my-iapsnj' ),
                 'formName'      => __( 'Name of the new checkout form:', 'my-iapsnj' ),
@@ -743,8 +745,10 @@ class My_IAPSNJ_Admin {
      * what a payment did to the member (My_IAPSNJ_Payments::membership_status()).
      *
      * @param array{state:string,text:string,detail:string} $ms
+     * @param int  $order_id  FluentCart order of the row (for the Retry button)
+     * @param bool $can_retry Offer Retry on a "Not applied" row (false for a refunded order)
      */
-    private function membership_cell( array $ms ): void {
+    private function membership_cell( array $ms, int $order_id = 0, bool $can_retry = false ): void {
         if ( $ms['state'] === 'warn' ) {
             echo '<span class="fcrm-badge fcrm-badge-warn">' . esc_html( $ms['text'] ) . '</span>';
         } elseif ( $ms['state'] === 'reverted' ) {
@@ -757,6 +761,10 @@ class My_IAPSNJ_Admin {
         }
         if ( $ms['state'] === 'warn' ) {
             echo '<br><small class="fcrm-muted">' . esc_html__( 'See the order\'s activity log.', 'my-iapsnj' ) . '</small>';
+            if ( $can_retry && $order_id > 0 ) {
+                echo '<br><button type="button" class="button button-small fcrm-retry-membership" data-order-id="' . (int) $order_id . '">' . esc_html__( 'Retry', 'my-iapsnj' ) . '</button>'
+                    . ' <span class="fcrm-retry-result" aria-live="polite"></span>';
+            }
         }
     }
 
@@ -830,7 +838,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( $r['method'] ); ?></td>
                             <td><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
-                            <td><?php $this->membership_cell( $r['membership'] ); ?></td>
+                            <td><?php $this->membership_cell( $r['membership'], (int) $r['order_id'], ! $r['refunded'] ); ?></td>
                             <td><small><?php echo esc_html( $r['note'] ); ?></small></td>
                         </tr>
                     <?php endforeach; ?>
@@ -912,7 +920,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( implode( '; ', $r['items'] ) ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?></td>
                             <td><?php if ( $r['refunded'] ) : ?><span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php else : ?><?php echo esc_html( $r['status'] ); ?><?php endif; ?></td>
-                            <td><?php $this->membership_cell( $r['membership'] ); ?></td>
+                            <td><?php $this->membership_cell( $r['membership'], (int) $r['order_id'], ! $r['refunded'] ); ?></td>
                             <td><?php if ( $r['stripe_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['stripe_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['charge_id'] ); ?></a><?php else : ?><?php echo esc_html( $r['charge_id'] ); ?><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
@@ -1013,7 +1021,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( $r['method'] ); ?></td>
                             <td><?php if ( $r['reference_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['reference_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['reference'] ); ?></a><?php else : ?><?php echo esc_html( $r['reference'] !== '' ? $r['reference'] : '—' ); ?><?php endif; ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?><?php if ( $r['refunded'] ) : ?> <span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php endif; ?></td>
-                            <td><?php $this->membership_cell( $r['membership'] ); ?></td>
+                            <td><?php $this->membership_cell( $r['membership'], (int) $r['order_id'], ! $r['refunded'] ); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -2432,6 +2440,19 @@ class My_IAPSNJ_Admin {
         );
         My_IAPSNJ_Reports::flush_summary();
         wp_send_json_success( $result );
+    }
+
+    /**
+     * Retry the membership update of a paid order that was not applied
+     * (the Retry button of the Membership column).
+     */
+    public function ajax_retry_membership(): void {
+        $this->ajax_guard();
+        $order_id = (int) ( $_POST['order_id'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- ajax_guard() checks the nonce
+        if ( $order_id <= 0 ) {
+            wp_send_json_error( [ 'message' => __( 'Order not found.', 'my-iapsnj' ) ] );
+        }
+        wp_send_json_success( My_IAPSNJ_Membership::retry_order( $order_id ) );
     }
 
     public function ajax_search_members(): void {

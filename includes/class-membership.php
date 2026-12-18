@@ -63,6 +63,9 @@ class My_IAPSNJ_Membership {
     /** @var bool Suppress FluentCart's "order placed (offline)" mail while Record Payment runs. */
     private static bool $suppress_offline_mail = false;
 
+    /** @var string Payment date (Y-m-d) a retry counts the term from; '' outside a retry. */
+    private static string $as_of_override = '';
+
     public static function get_instance(): self {
         if ( null === self::$instance ) {
             self::$instance = new self();
@@ -309,7 +312,8 @@ class My_IAPSNJ_Membership {
 
     /**
      * The date a paid order counts from: the deposit date recorded for a
-     * check, else today (order_paid fires at payment time).
+     * check, else (during a retry) the original payment date, else today
+     * (order_paid fires at payment time).
      */
     public static function paid_as_of( $order ): string {
         try {
@@ -319,6 +323,12 @@ class My_IAPSNJ_Membership {
             }
         } catch ( \Throwable $e ) {
             // fall through
+        }
+        // A retry of a payment taken earlier counts from when it was taken,
+        // not from the day somebody pressed Retry (it could be the other side
+        // of the renewal-season cutover).
+        if ( self::$as_of_override !== '' ) {
+            return self::$as_of_override;
         }
         return My_IAPSNJ_Dates::today();
     }
@@ -340,17 +350,130 @@ class My_IAPSNJ_Membership {
         try {
             $this->apply_paid_order( $order );
         } catch ( \Throwable $e ) {
-            error_log( 'My IAPSNJ: order_paid handler failed for order ' . (int) $order->id . ': ' . $e->getMessage() );
-            $this->order_log( $order, 'My IAPSNJ: membership update FAILED', $e->getMessage(), 'error' );
-            // Leave a mark the Manual Payments tab and the payment screens can
-            // read; the order itself stays paid.
-            try {
-                if ( ! $order->getMeta( self::META_APPLIED ) ) {
-                    $order->updateMeta( self::META_SKIPPED, 'update_failed' );
-                }
-            } catch ( \Throwable $ignored ) {
-                // logging must never break the payment path
+            $this->record_failure( $order, $e );
+        }
+    }
+
+    /**
+     * An exception inside the membership update: log it (PHP log and the
+     * order's activity log) and leave a mark the payment screens can read;
+     * the order itself stays paid.
+     */
+    private function record_failure( $order, \Throwable $e ): void {
+        error_log( 'My IAPSNJ: order_paid handler failed for order ' . (int) $order->id . ': ' . $e->getMessage() );
+        $this->order_log( $order, 'My IAPSNJ: membership update FAILED', $e->getMessage(), 'error' );
+        try {
+            if ( ! $order->getMeta( self::META_APPLIED ) ) {
+                $order->updateMeta( self::META_SKIPPED, 'update_failed' );
             }
+        } catch ( \Throwable $ignored ) {
+            // logging must never break the payment path
+        }
+    }
+
+    /**
+     * Retry the membership update of a paid order that was not applied (the
+     * Retry button of the payment tabs). Runs exactly what order_paid runs,
+     * so it is idempotent: an order that is already applied is left alone.
+     * The term counts from the original payment date: a check's deposit
+     * date, else the card charge time, else today.
+     *
+     * @return array{ok:bool,message:string,as_of:string,status:?array} status: the Membership cell of the result
+     */
+    public static function retry_order( int $order_id ): array {
+        $res = [ 'ok' => false, 'message' => '', 'as_of' => '', 'status' => null ];
+        if ( ! self::is_available() ) {
+            $res['message'] = __( 'FluentCart is not active.', 'my-iapsnj' );
+            return $res;
+        }
+        $order = \FluentCart\App\Models\Order::query()->find( $order_id );
+        if ( ! $order ) {
+            $res['message'] = __( 'Order not found.', 'my-iapsnj' );
+            return $res;
+        }
+        if ( (string) $order->payment_status !== 'paid' || $order->getMeta( self::META_REFUNDED ) ) {
+            $res['message'] = sprintf(
+                /* translators: %s: payment status */
+                __( 'The order is not paid (status: %s), so there is nothing to apply.', 'my-iapsnj' ),
+                (string) $order->payment_status
+            );
+            return $res;
+        }
+        $done = self::meta_array( $order, self::META_APPLIED );
+        if ( is_array( $done ) ) {
+            $res['ok']      = true;
+            $res['message'] = __( 'Already applied: nothing to retry.', 'my-iapsnj' );
+            $res['status']  = My_IAPSNJ_Payments::membership_status( [ self::META_APPLIED => wp_json_encode( $done ) ] );
+            return $res;
+        }
+
+        $self           = self::get_instance();
+        $res['as_of']   = self::original_payment_date( $order );
+        self::$as_of_override = $res['as_of'];
+        try {
+            $self->apply_paid_order( $order );
+        } catch ( \Throwable $e ) {
+            $self->record_failure( $order, $e );
+            $res['message'] = sprintf(
+                /* translators: %s: error message */
+                __( 'The membership update failed again: %s', 'my-iapsnj' ),
+                $e->getMessage()
+            );
+            return $res;
+        } finally {
+            self::$as_of_override = '';
+        }
+
+        $fresh   = \FluentCart\App\Models\Order::query()->find( $order_id ) ?: $order;
+        $applied = self::meta_array( $fresh, self::META_APPLIED );
+        if ( ! is_array( $applied ) ) {
+            $reason         = self::not_applied_reason( (string) $fresh->getMeta( self::META_SKIPPED, '' ) );
+            $res['message'] = $reason['expected']
+                ? __( 'This is not a membership product, so there is nothing to apply.', 'my-iapsnj' )
+                : sprintf(
+                    /* translators: %s: reason, e.g. "the order has no customer email" */
+                    __( 'Still not applied: %s.', 'my-iapsnj' ),
+                    $reason['text']
+                );
+            return $res;
+        }
+        My_IAPSNJ_Reports::flush_summary();
+        $self->order_log(
+            $fresh,
+            'My IAPSNJ: membership applied on retry',
+            sprintf( 'Applied by %s; the term was counted from %s.', wp_get_current_user()->user_login ?: 'system', $res['as_of'] !== '' ? $res['as_of'] : My_IAPSNJ_Dates::today() )
+        );
+        $res['ok']      = true;
+        $res['status']  = My_IAPSNJ_Payments::membership_status( [ self::META_APPLIED => wp_json_encode( $applied ) ] );
+        $res['message'] = sprintf(
+            /* translators: 1: member type, 2: paid-through date */
+            __( 'Membership applied: %1$s, paid through %2$s.', 'my-iapsnj' ),
+            (string) $applied['member_type'],
+            (string) $applied['paid_through'] !== '' ? My_IAPSNJ_Dates::ymd_display( (string) $applied['paid_through'] ) : '—'
+        );
+        return $res;
+    }
+
+    /**
+     * When a paid order was actually paid, for a retry: the deposit date a
+     * check carries, else the time of its latest successful charge (site
+     * timezone), else '' (paid_as_of() then falls back to today).
+     */
+    private static function original_payment_date( $order ): string {
+        try {
+            $deposit = My_IAPSNJ_Dates::ymd( (string) $order->getMeta( self::META_DEPOSIT_DATE, '' ) );
+            if ( $deposit !== '' ) {
+                return $deposit;
+            }
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            $at = $wpdb->get_var( $wpdb->prepare(
+                "SELECT MAX(created_at) FROM {$wpdb->prefix}fct_order_transactions WHERE order_id = %d AND transaction_type = 'charge' AND status = 'succeeded'", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                (int) $order->id
+            ) );
+            return $at ? My_IAPSNJ_Dates::mysql_utc_display( (string) $at, 'Y-m-d' ) : '';
+        } catch ( \Throwable $e ) {
+            return '';
         }
     }
 

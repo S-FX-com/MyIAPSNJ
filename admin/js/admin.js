@@ -956,6 +956,34 @@
 
     loadChecks();
 
+    // ---- Payments → Retry a membership update that was not applied -----------------
+
+    $(document).on('click', '.fcrm-retry-membership', function () {
+        var $btn = $(this), $td = $btn.closest('td'), $res = $td.find('.fcrm-retry-result');
+        if (!confirm(i18n.confirmRetry)) { return; }
+        var label = $btn.text();
+        $btn.prop('disabled', true).text(i18n.retrying);
+        $res.text('');
+        post('retry_membership', { order_id: $btn.data('order-id') })
+            .done(function (resp) {
+                var d = resp && resp.success ? resp.data : null;
+                if (d && d.ok) {
+                    // Replace the cell with what the payment now did to the member.
+                    var st = d.status || {};
+                    $td.html('<span class="fcrm-match-yes">&#10003;</span> ' + escHtml(st.text || d.message) +
+                        (st.detail ? '<br><small class="fcrm-muted">' + escHtml(st.detail) + '</small>' : '') +
+                        (d.as_of ? '<br><small class="fcrm-muted">Counted from ' + escHtml(d.as_of) + '</small>' : ''));
+                    return;
+                }
+                $btn.prop('disabled', false).text(label);
+                $res.html('<span class="fcrm-match-no" style="font-size:12px">&#9888; ' + escHtml(d ? d.message : errMsg(resp)) + '</span>');
+            })
+            .fail(function () {
+                $btn.prop('disabled', false).text(label);
+                $res.text(i18n.error);
+            });
+    });
+
     // ---- Payments → Record Payment -----------------------------------------------
 
     if ($('#fcrm-rc-member-input').length) {
