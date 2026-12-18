@@ -308,7 +308,7 @@ final class My_IAPSNJ_Payments {
      * $args: from / to (site-timezone Y-m-d, inclusive), s (name or email),
      * paged (≥ 1), per_page, gateway ('stripe' by default; 'any' = every
      * gateway except the offline method, for the Recent Activity tab),
-     * membership (true = add each row's 'membership' status, one extra query).
+     * membership (true = add each row's 'membership' status, one extra query; the Stripe Payments and Recent Activity tabs).
      *
      * @return array{rows:array<int,array>,total:int,pages:int,paged:int,sum_cents:int,currency:string}
      */

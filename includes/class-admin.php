@@ -858,7 +858,7 @@ class My_IAPSNJ_Admin {
      * FluentCart's own checkout (new members, renewals), newest first.
      */
     private function render_stripe_tab(): void {
-        $this->description( __( 'Every payment taken by card through the site\'s own checkout (Stripe), newest first. Checks, cash and Venmo are not listed here: they are recorded by hand, under Record Payment and Open Invoices.', 'my-iapsnj' ) );
+        $this->description( __( 'Every payment taken by card through the site\'s own checkout (Stripe), newest first. Checks, cash and Venmo are not listed here: they are recorded by hand, under Record Payment and Open Invoices. The Membership column shows what each payment did to the member, or flags one that was paid but did not update the CRM.', 'my-iapsnj' ) );
         if ( ! My_IAPSNJ_Membership::is_available() ) {
             echo '<div class="fcrm-section"><p>' . esc_html__( 'FluentCart is not active.', 'my-iapsnj' ) . '</p></div>';
             return;
@@ -870,7 +870,7 @@ class My_IAPSNJ_Admin {
         $from   = My_IAPSNJ_Dates::ymd( $get( 'from' ) );
         $to     = My_IAPSNJ_Dates::ymd( $get( 'to' ) );
         $search = $get( 's' );
-        $result = My_IAPSNJ_Payments::stripe( [ 'from' => $from, 'to' => $to, 's' => $search, 'paged' => max( 1, (int) $get( 'paged' ) ) ] );
+        $result = My_IAPSNJ_Payments::stripe( [ 'from' => $from, 'to' => $to, 's' => $search, 'membership' => true, 'paged' => max( 1, (int) $get( 'paged' ) ) ] );
         $filtered = $from !== '' || $to !== '' || $search !== '';
         ?>
         <div class="fcrm-section">
@@ -900,6 +900,7 @@ class My_IAPSNJ_Admin {
                         <th><?php esc_html_e( 'Items', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Amount', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Status', 'my-iapsnj' ); ?></th>
+                        <th><?php esc_html_e( 'Membership', 'my-iapsnj' ); ?></th>
                         <th><?php esc_html_e( 'Stripe', 'my-iapsnj' ); ?></th>
                     </tr></thead>
                     <tbody>
@@ -911,6 +912,7 @@ class My_IAPSNJ_Admin {
                             <td><?php echo esc_html( implode( '; ', $r['items'] ) ); ?></td>
                             <td><?php echo esc_html( html_entity_decode( $r['amount'], ENT_QUOTES, 'UTF-8' ) ); ?></td>
                             <td><?php if ( $r['refunded'] ) : ?><span class="fcrm-badge fcrm-badge-warn"><?php echo esc_html( $r['status'] ); ?></span><?php else : ?><?php echo esc_html( $r['status'] ); ?><?php endif; ?></td>
+                            <td><?php $this->membership_cell( $r['membership'] ); ?></td>
                             <td><?php if ( $r['stripe_url'] !== '' ) : ?><a href="<?php echo esc_url( $r['stripe_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $r['charge_id'] ); ?></a><?php else : ?><?php echo esc_html( $r['charge_id'] ); ?><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
