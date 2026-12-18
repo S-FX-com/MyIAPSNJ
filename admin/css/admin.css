@@ -546,6 +546,37 @@ tr.fcrm-sort-helper { background: #fff; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1
 .fcrm-email-notes { list-style: disc; margin: 4px 0 12px 20px; line-height: 1.7; }
 
 /* Tabs under a page title (Overview, Payments, Config, Toolkit) */
-.fcrm-sync-wrap .my-iapsnj-tabs { margin: 12px 0 16px; }
-.fcrm-sync-wrap .my-iapsnj-tabs + .description { margin-top: 0; }
+/* Section navigation: a column on the left, the page beside it. */
+.fcrm-sync-wrap .my-iapsnj-layout { display: flex; align-items: flex-start; gap: 24px; margin: 16px 0; }
+.fcrm-sync-wrap .my-iapsnj-sidenav {
+    flex: 0 0 190px;
+    position: sticky;
+    top: 48px; /* below the 32px admin bar */
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 4px;
+    padding: 6px 0;
+}
+.fcrm-sync-wrap .my-iapsnj-sidenav a {
+    display: block;
+    padding: 9px 14px;
+    border-left: 3px solid transparent;
+    color: #1d2327;
+    font-size: 13px;
+    line-height: 1.4;
+    text-decoration: none;
+}
+.fcrm-sync-wrap .my-iapsnj-sidenav a:hover,
+.fcrm-sync-wrap .my-iapsnj-sidenav a:focus { background: #f6f7f7; color: #2271b1; }
+.fcrm-sync-wrap .my-iapsnj-sidenav a.is-active { border-left-color: #2271b1; background: #f0f6fc; color: #2271b1; font-weight: 600; }
+.fcrm-sync-wrap .my-iapsnj-main { flex: 1 1 auto; min-width: 0; }
+.fcrm-sync-wrap .my-iapsnj-main > .description:first-child { margin-top: 0; }
+@media (max-width: 782px) {
+    /* Narrow screens: the links sit in a row above the page. */
+    .fcrm-sync-wrap .my-iapsnj-layout { flex-direction: column; gap: 12px; }
+    .fcrm-sync-wrap .my-iapsnj-sidenav { position: static; flex: none; width: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; padding: 4px; }
+    .fcrm-sync-wrap .my-iapsnj-sidenav a { border-left: 0; border-bottom: 3px solid transparent; padding: 8px 12px; }
+    .fcrm-sync-wrap .my-iapsnj-sidenav a.is-active { border-bottom-color: #2271b1; }
+    .fcrm-sync-wrap .my-iapsnj-main { width: 100%; }
+}
 .fcrm-sync-wrap .subsubsub { margin-top: 0; }
