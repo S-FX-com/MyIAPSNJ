@@ -960,7 +960,7 @@
 
     $(document).on('click', '.fcrm-retry-membership', function () {
         var $btn = $(this), $td = $btn.closest('td'), $res = $td.find('.fcrm-retry-result');
-        if (!confirm(i18n.confirmRetry)) { return; }
+        if (!confirm($btn.data('action') === 'retag' ? i18n.confirmRetag : i18n.confirmRetry)) { return; }
         var label = $btn.text();
         $btn.prop('disabled', true).text(i18n.retrying);
         $res.text('');

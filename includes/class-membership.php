@@ -374,7 +374,8 @@ class My_IAPSNJ_Membership {
     /**
      * Retry the membership update of a paid order that was not applied (the
      * Retry button of the payment tabs). Runs exactly what order_paid runs,
-     * so it is idempotent: an order that is already applied is left alone.
+     * so it is idempotent. An order that is already applied is not run
+     * again: only a tag that is missing from its contact is re-attached.
      * The term counts from the original payment date: a check's deposit
      * date, else the card charge time, else today.
      *
@@ -401,10 +402,8 @@ class My_IAPSNJ_Membership {
         }
         $done = self::meta_array( $order, self::META_APPLIED );
         if ( is_array( $done ) ) {
-            $res['ok']      = true;
-            $res['message'] = __( 'Already applied: nothing to retry.', 'my-iapsnj' );
-            $res['status']  = My_IAPSNJ_Payments::membership_status( [ self::META_APPLIED => wp_json_encode( $done ) ] );
-            return $res;
+            // Already applied: the only thing left to repair is a tag that is not on the contact.
+            return self::retag_order( $order, $done );
         }
 
         $self           = self::get_instance();
@@ -450,6 +449,67 @@ class My_IAPSNJ_Membership {
             __( 'Membership applied: %1$s, paid through %2$s.', 'my-iapsnj' ),
             (string) $applied['member_type'],
             (string) $applied['paid_through'] !== '' ? My_IAPSNJ_Dates::ymd_display( (string) $applied['paid_through'] ) : '—'
+        );
+        return $res;
+    }
+
+    /**
+     * Re-attach the tags an applied payment should have put on its contact
+     * and that are not there now (a tag that failed to attach, or was
+     * removed since). Changes nothing else: no member fields, no emails.
+     *
+     * @param array<string,mixed> $applied the order's META_APPLIED
+     * @return array{ok:bool,message:string,as_of:string,status:?array}
+     */
+    private static function retag_order( $order, array $applied ): array {
+        $res        = [ 'ok' => false, 'message' => '', 'as_of' => '', 'status' => null ];
+        $subscriber = Subscriber::where( 'id', (int) ( $applied['subscriber_id'] ?? 0 ) )->first();
+        if ( ! $subscriber instanceof Subscriber ) {
+            $res['message'] = __( 'The member\'s CRM contact no longer exists.', 'my-iapsnj' );
+            return $res;
+        }
+        $self     = self::get_instance();
+        $expected = My_IAPSNJ_Schema::payment_tag_slugs( (array) ( $applied['years'] ?? [] ), (string) ( $applied['member_type'] ?? '' ) );
+        $absent   = array_values( array_diff( $expected, My_IAPSNJ_Schema::managed_tag_slugs( $subscriber ) ) );
+        $still    = $absent ? My_IAPSNJ_Schema::attach_verified( $subscriber, $absent ) : [];
+        $fixed    = array_values( array_diff( $absent, $still ) );
+
+        if ( $fixed || (array) ( $applied['tags_missing'] ?? [] ) !== $still ) {
+            if ( $fixed ) {
+                $applied['tags_added'] = array_values( array_unique( array_merge( (array) ( $applied['tags_added'] ?? [] ), $fixed ) ) );
+            }
+            $applied['tags_missing'] = $still;
+            $order->updateMeta( self::META_APPLIED, $applied );
+        }
+        $res['status'] = My_IAPSNJ_Payments::membership_status( [ self::META_APPLIED => wp_json_encode( $applied ) ] );
+
+        $titles = static function ( array $slugs ): string {
+            return implode( ', ', array_map( [ 'My_IAPSNJ_Schema', 'tag_title' ], $slugs ) );
+        };
+        if ( $still ) {
+            $self->order_log( $order, 'My IAPSNJ: tags could not be re-attached', 'Still not on the contact: ' . $titles( $still ) . '.', 'error' );
+            $res['message'] = sprintf(
+                /* translators: %s: tag names */
+                __( 'Could not attach: %s. See the order\'s activity log.', 'my-iapsnj' ),
+                $titles( $still )
+            );
+            return $res;
+        }
+        $res['ok'] = true;
+        if ( ! $fixed ) {
+            $res['message'] = __( 'Every tag is already on the contact: nothing to do.', 'my-iapsnj' );
+            return $res;
+        }
+        My_IAPSNJ_Reports::flush_summary();
+        $self->order_log(
+            $order,
+            'My IAPSNJ: tags re-attached',
+            sprintf( 'Re-attached %s by %s.', $titles( $fixed ), wp_get_current_user()->user_login ?: 'system' )
+        );
+        $res['message'] = sprintf(
+            /* translators: %s: tag names */
+            __( 'Tags re-attached: %s.', 'my-iapsnj' ),
+            $titles( $fixed )
         );
         return $res;
     }
@@ -578,17 +638,11 @@ class My_IAPSNJ_Membership {
         My_IAPSNJ_Schema::set_fields( $subscriber, $fields );
 
         // ---- Tags ----------------------------------------------------------
-        $add_slugs = [];
-        foreach ( $plan['years'] as $y ) {
-            $add_slugs[] = My_IAPSNJ_Schema::paid_tag_slug( (int) $y );
-        }
-        if ( $new_type === My_IAPSNJ_Schema::TYPE_LIFETIME ) {
-            $add_slugs[] = My_IAPSNJ_Schema::TAG_LIFETIME;
-        }
-        $tags_added = array_values( array_diff( $add_slugs, $snapshot['tags'] ) );
-        if ( $add_slugs ) {
-            $subscriber->attachTags( array_values( My_IAPSNJ_Schema::tag_ids( $add_slugs ) ) );
-        }
+        $add_slugs = My_IAPSNJ_Schema::payment_tag_slugs( $plan['years'], $new_type );
+        // Attach, then read the contact back: a tag that is not on it afterwards
+        // is recorded (and flagged on the payment screens), never assumed.
+        $tags_missing = My_IAPSNJ_Schema::attach_verified( $subscriber, $add_slugs );
+        $tags_added   = array_values( array_diff( $add_slugs, $snapshot['tags'], $tags_missing ) );
         $remove_ids = My_IAPSNJ_Schema::tag_ids( [ My_IAPSNJ_Schema::TAG_PENDING_CHECK, My_IAPSNJ_Schema::TAG_ABANDONED ] );
         $subscriber->detachTags( array_values( $remove_ids ) );
 
@@ -622,6 +676,7 @@ class My_IAPSNJ_Membership {
             'paid_through'  => $fields[ My_IAPSNJ_Schema::FIELD_PAID_THROUGH ],
             'years'         => $plan['years'],
             'tags_added'    => $tags_added,
+            'tags_missing'  => $tags_missing,
             'items'         => $plan['items'],
             'application'   => $app ? (int) $app->id : 0,
             'as_of'         => $plan['as_of'],
@@ -650,6 +705,17 @@ class My_IAPSNJ_Membership {
                 $tags_added ? implode( ', ', $tags_added ) : '(none)'
             )
         );
+
+        if ( $tags_missing ) {
+            $titles = implode( ', ', array_map( [ 'My_IAPSNJ_Schema', 'tag_title' ], $tags_missing ) );
+            error_log( 'My IAPSNJ: order ' . (int) $order->id . ': tag(s) not on contact #' . (int) $subscriber->id . ' after attaching: ' . $titles );
+            $this->order_log(
+                $order,
+                'My IAPSNJ: tags NOT attached',
+                'The membership was updated, but these tags are not on the contact after attaching them: ' . $titles . '. Use Re-attach tags on the Payments screens.',
+                'error'
+            );
+        }
 
         /**
          * A member's payment has been applied to the CRM.

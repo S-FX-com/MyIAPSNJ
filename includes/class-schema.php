@@ -563,6 +563,58 @@ final class My_IAPSNJ_Schema {
     }
 
     /**
+     * The tags one payment puts on a contact: Paid-YYYY of every year it
+     * covers, and Lifetime for a Lifetime member. The one place that rule
+     * lives: the payment applies it, and the payment screens check it.
+     *
+     * @param int[] $years
+     * @return string[]
+     */
+    public static function payment_tag_slugs( array $years, string $member_type ): array {
+        $slugs = [];
+        foreach ( $years as $year ) {
+            $slugs[] = self::paid_tag_slug( (int) $year );
+        }
+        if ( $member_type === self::TYPE_LIFETIME ) {
+            $slugs[] = self::TAG_LIFETIME;
+        }
+        return array_values( array_unique( $slugs ) );
+    }
+
+    /**
+     * A tag's title from its slug ("paid-2027" → "Paid-2027").
+     */
+    public static function tag_title( string $slug ): string {
+        $year = self::year_from_paid_slug( $slug );
+        if ( $year ) {
+            return self::paid_tag_title( $year );
+        }
+        return self::static_tags()[ $slug ] ?? $slug;
+    }
+
+    /**
+     * Attach tags to a contact and read them back. A tag that is not on the
+     * contact afterwards gets one more attempt (the tag is looked up, or
+     * created, again). Attaching a tag the contact already has changes
+     * nothing.
+     *
+     * @param string[] $slugs
+     * @return string[] The slugs that are STILL not on the contact; [] when all are.
+     */
+    public static function attach_verified( Subscriber $subscriber, array $slugs ): array {
+        $slugs   = array_values( array_unique( array_filter( array_map( 'strval', $slugs ) ) ) );
+        $missing = $slugs;
+        for ( $attempt = 0; $attempt < 2 && $missing; $attempt++ ) {
+            $ids = self::tag_ids( $missing );
+            if ( $ids ) {
+                $subscriber->attachTags( array_values( $ids ) );
+            }
+            $missing = array_values( array_diff( $slugs, self::managed_tag_slugs( $subscriber ) ) );
+        }
+        return $missing;
+    }
+
+    /**
      * Years for which the contact carries a Paid-YYYY tag, ascending.
      *
      * @return int[]
