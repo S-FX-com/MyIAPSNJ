@@ -57,8 +57,10 @@ first step after the trigger, test with a Lifetime contact).
    * the *member*: FluentCart's own receipt / renewal / check emails (switch
      per email for membership purchases only), and, when switched on, our
      Welcome (first payment) or Renewal email with an editable message.
-8. Add the status tag `Member-Active` and give the WordPress user the role
-   mapped to its member type (Settings → Config → Roles).
+8. Add the status tag `Member-Active`, set `member_status` to Active (or
+   Lifetime for a Lifetime membership), remove Former Member, and give the
+   WordPress user the role mapped to its member type (Settings → Config →
+   Roles). A contact marked Deceased is not reactivated.
 9. Actions for extensions: `my_iapsnj/membership_paid`, `my_iapsnj/new_member`,
    `my_iapsnj/membership_refunded`, `my_iapsnj/membership_expired`; filters
    `my_iapsnj/staff_notification`, `my_iapsnj/new_member_notification`,
@@ -67,9 +69,10 @@ first step after the trigger, test with a Lifetime contact).
 **Daily expiry job** (WP-Cron `my_iapsnj_daily`, 00:30 site time; `wp iapsnj
 expire`; Membership → Overview → Lapsed → Expirations): every contact whose `paid_through`
 (+ grace days) is past loses `Member-Active` and drops to the "when expired"
-role; anyone in good standing without the tag gets it. `Paid-YYYY` stays as
-history. Build "membership expired" emails on **Tag Removed → Member-Active**
-(automation H below), never on Paid-YYYY.
+role; anyone in good standing without the tag gets it. Lapsed contacts get
+`member_status` Inactive and the Former Member tag. Deceased contacts are
+skipped. `Paid-YYYY` stays as history. Build "membership expired" emails on
+**Tag Removed → Member-Active** (automation H below), never on Paid-YYYY.
 
 Timezone rule (audit P1-4): `paid_through` is a calendar date string and is
 rendered with `My_IAPSNJ_Dates::ymd_display()` (UTC round-trip) so 12/31 is

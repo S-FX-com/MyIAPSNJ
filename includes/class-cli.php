@@ -14,6 +14,9 @@
  *   wp iapsnj reconcile
  *   wp iapsnj crm-schema [--years=<from-to>]
  *   wp iapsnj expire [--dry-run] [--limit=<n>]
+ *   wp iapsnj membership-schema [--apply] [--dir=<path>]
+ *   wp iapsnj membership-backfill [--apply] [--dir=<path>] [--level-map=<map>]
+ *   wp iapsnj membership-rollback --file=<path> [--apply]
  *   wp iapsnj offline-label --label=<text> [--instructions=<html>]
  *
  * Every migrate step supports --dry-run and prints a reviewable report; the
@@ -274,12 +277,146 @@ class My_IAPSNJ_CLI {
      */
     public function member_numbers( $args, $assoc ) {
         $r = My_IAPSNJ_Engine::backfill_member_numbers( ! empty( $assoc['dry-run'] ) );
+        if ( ! empty( $r['error'] ) ) {
+            WP_CLI::error( 'Member-number query failed: ' . $r['error'] );
+        }
         WP_CLI::log( sprintf( 'Empty, to fill: %d · Different, to replace: %d · Contacts with no WordPress user (left empty): %d', $r['filled'], $r['corrected'], $r['unlinked'] ) );
         if ( $r['dry'] ) {
             WP_CLI::success( 'Dry run, nothing written.' );
         } else {
             WP_CLI::success( sprintf( 'Filled %d, replaced %d.', $r['filled'], $r['corrected'] ) );
         }
+    }
+
+    /**
+     * Merge membership custom fields into the "Membership" group and retire
+     * expiration_date and legacy_pmpro_level. Dry run by default. Apply
+     * exports every retired value first and writes a rollback file.
+     *
+     * ## OPTIONS
+     *
+     * [--apply]
+     * : Write the group merge and field removals. Without this flag the
+     * command is a dry run.
+     *
+     * [--dir=<path>]
+     * : Directory for the CSV of proposed changes, the expiration_date /
+     * legacy_pmpro_level exports, and (on apply) the rollback file.
+     */
+    public function membership_schema( $args, $assoc ) {
+        $apply = ! empty( $assoc['apply'] );
+        $dir   = (string) ( $assoc['dir'] ?? My_IAPSNJ_Crm_Fields::default_dir( 'membership-schema' ) );
+        $r     = My_IAPSNJ_Crm_Fields::run_schema( $apply, $dir );
+        if ( ! empty( $r['error'] ) ) {
+            WP_CLI::error( $r['error'] );
+        }
+        WP_CLI::log( sprintf(
+            'Proposed changes: %d · Group moves: %d · Field definitions to remove: %d · Meta rows to remove: %d',
+            (int) $r['changes'],
+            (int) $r['group_moves'],
+            (int) $r['removed_defs'],
+            (int) $r['removed_meta']
+        ) );
+        WP_CLI::log( 'Changes CSV: ' . $r['csv'] );
+        WP_CLI::log( 'Field definitions export: ' . $r['defs'] );
+        foreach ( (array) $r['exports'] as $slug => $path ) {
+            WP_CLI::log( 'Exported ' . $slug . ': ' . $path );
+        }
+        if ( ! $apply ) {
+            WP_CLI::success( 'Dry run, nothing written to the CRM. Re-run with --apply to merge the group and remove the retired fields.' );
+            return;
+        }
+        WP_CLI::log( 'Rollback file: ' . $r['rollback'] );
+        WP_CLI::success( 'Membership group merged; expiration_date and legacy_pmpro_level removed.' );
+    }
+
+    /**
+     * Backfill member_number, join_date, member_type and member_status.
+     * Dry run by default. Writes a CSV of every proposed change. Apply
+     * writes a rollback file of prior values. No emails or automations.
+     *
+     * ## OPTIONS
+     *
+     * [--apply]
+     * : Write the backfill. Without this flag the command is a dry run.
+     *
+     * [--dir=<path>]
+     * : Directory for the changes CSV, the PMPro level map, and (on apply)
+     * the rollback file.
+     *
+     * [--level-map=<map>]
+     * : Optional override of the built-in PMPro map
+     * 1:Regular,2:Lifetime,4:Associate,6:Honorary.
+     */
+    public function membership_backfill( $args, $assoc ) {
+        $apply = ! empty( $assoc['apply'] );
+        $dir   = (string) ( $assoc['dir'] ?? My_IAPSNJ_Crm_Fields::default_dir( 'membership-backfill' ) );
+        $margs = [];
+        if ( ! empty( $assoc['level-map'] ) ) {
+            $margs['level_map'] = My_IAPSNJ_Migration::parse_level_map( (string) $assoc['level-map'] );
+        }
+        $r = My_IAPSNJ_Crm_Fields::run_backfill( $apply, $dir, $margs );
+        if ( ! empty( $r['error'] ) ) {
+            WP_CLI::error( $r['error'] );
+        }
+        $c = $r['counts'];
+        WP_CLI::log( sprintf(
+            'Member numbers: %d · Join dates to fill: %d · Join dates to normalise: %d · Member types from FluentCart: %d · Member types from PMPro: %d · Member statuses: %d · Unmapped PMPro levels: %d · Members with no join-date source: %d',
+            (int) $c['member_number'],
+            (int) $c['join_date'],
+            (int) $c['join_normalize'],
+            (int) $c['member_type'],
+            (int) $c['member_type_pmpro'],
+            (int) $c['member_status'],
+            (int) $c['unmapped_levels'],
+            (int) $c['no_join_source']
+        ) );
+        WP_CLI::log( sprintf(
+            'Member-number dry count: fill %d, replace %d, unlinked %d',
+            (int) $r['numbers']['filled'],
+            (int) $r['numbers']['corrected'],
+            (int) $r['numbers']['unlinked']
+        ) );
+        WP_CLI::log( 'Changes CSV: ' . $r['csv'] );
+        WP_CLI::log( 'PMPro level map: ' . $r['level_map'] );
+        if ( ! empty( $r['unmapped'] ) ) {
+            WP_CLI::warning( 'Unmapped PMPro level ids: ' . wp_json_encode( $r['unmapped'] ) );
+        }
+        if ( ! $apply ) {
+            WP_CLI::success( 'Dry run, nothing written. Re-run with --apply after reviewing the CSV.' );
+            return;
+        }
+        WP_CLI::log( 'Rollback file: ' . $r['rollback'] );
+        WP_CLI::success( sprintf( 'Applied %d field change(s).', (int) $r['changes'] ) );
+    }
+
+    /**
+     * Restore values from a membership-schema or membership-backfill
+     * rollback file. Dry run by default.
+     *
+     * ## OPTIONS
+     *
+     * --file=<path>
+     * : Rollback JSON written by --apply.
+     *
+     * [--apply]
+     * : Write the restored values.
+     */
+    public function membership_rollback( $args, $assoc ) {
+        $file = (string) ( $assoc['file'] ?? '' );
+        if ( $file === '' ) {
+            WP_CLI::error( '--file=<path> is required.' );
+        }
+        $r = My_IAPSNJ_Crm_Fields::run_rollback( $file, ! empty( $assoc['apply'] ) );
+        if ( ! empty( $r['error'] ) ) {
+            WP_CLI::error( $r['error'] );
+        }
+        WP_CLI::log( sprintf( 'Kind: %s · Rows: %d', $r['kind'], (int) $r['restored'] ) );
+        if ( ! empty( $r['dry'] ) ) {
+            WP_CLI::success( 'Dry run, nothing written.' );
+            return;
+        }
+        WP_CLI::success( 'Rollback applied.' );
     }
 
     /**

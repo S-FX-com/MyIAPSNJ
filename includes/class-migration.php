@@ -316,7 +316,6 @@ class My_IAPSNJ_Migration {
         $missing = My_IAPSNJ_Schema::missing_custom_fields( [
             My_IAPSNJ_Schema::FIELD_MEMBER_TYPE,
             My_IAPSNJ_Schema::FIELD_PAID_THROUGH,
-            My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL,
         ] );
         if ( ! $missing ) {
             return;
@@ -534,6 +533,7 @@ class My_IAPSNJ_Migration {
                     $sub->save();
                 }
                 My_IAPSNJ_Engine::remember_subscriber_link( $user_id, (int) $sub->id );
+                My_IAPSNJ_Engine::sync_member_number( (int) $sub->id, $user_id );
             }
             return $sub;
         }
@@ -564,6 +564,7 @@ class My_IAPSNJ_Migration {
             return null;
         }
         My_IAPSNJ_Engine::remember_subscriber_link( $user_id, (int) $created->id );
+        My_IAPSNJ_Engine::sync_member_number( (int) $created->id, $user_id );
         return $cache[ $user_id ] = $created;
     }
 
@@ -722,6 +723,7 @@ class My_IAPSNJ_Migration {
                     if ( $needs_meta ) {
                         update_user_meta( $user->ID, My_IAPSNJ_Engine::LINK_META_KEY, (int) $sub->id );
                     }
+                    My_IAPSNJ_Engine::sync_member_number( (int) $sub->id, (int) $user->ID );
                 }
             } elseif ( $how === 'conflict' ) {
                 self::inc( $report, 'email_conflicts' );
@@ -966,7 +968,7 @@ class My_IAPSNJ_Migration {
             }
             $ids = My_IAPSNJ_Schema::tag_ids( $slugs );
             $subs[ $sid ]->attachTags( array_values( $ids ) );
-            if ( ! empty( $legacy[ $sid ] ) ) {
+            if ( ! empty( $legacy[ $sid ] ) && My_IAPSNJ_Schema::custom_field_type( My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL ) !== '' ) {
                 $existing = My_IAPSNJ_Schema::field( $subs[ $sid ], My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL );
                 $all      = array_values( array_unique( array_filter( array_merge( preg_split( '/\s*,\s*/', $existing ), array_map( 'strval', $legacy[ $sid ] ) ) ) ) );
                 My_IAPSNJ_Schema::set_fields( $subs[ $sid ], [ My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL => implode( ', ', $all ) ] );
@@ -1110,10 +1112,12 @@ class My_IAPSNJ_Migration {
                 }
             }
             if ( $is_orphan ) {
-                $existing = My_IAPSNJ_Schema::field( $sub, My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL );
-                $all      = array_values( array_unique( array_filter( array_merge( preg_split( '/\s*,\s*/', $existing ), [ (string) $lid ] ) ) ) );
-                $fields[ My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL ] = implode( ', ', $all );
                 self::inc_map( $report, 'orphan_level_members', $lid );
+                if ( My_IAPSNJ_Schema::custom_field_type( My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL ) !== '' ) {
+                    $existing = My_IAPSNJ_Schema::field( $sub, My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL );
+                    $all      = array_values( array_unique( array_filter( array_merge( preg_split( '/\s*,\s*/', $existing ), [ (string) $lid ] ) ) ) );
+                    $fields[ My_IAPSNJ_Schema::FIELD_LEGACY_LEVEL ] = implode( ', ', $all );
+                }
             }
             if ( ! $fields ) {
                 self::inc( $report, 'contacts_unchanged' );

@@ -3,7 +3,7 @@
  * Plugin Name:       My IAPSNJ
  * Plugin URI:        https://github.com/S-FX-com/MyIAPSNJ
  * Description:       Membership operations for the IAPSNJ website. FluentCRM is the single source of truth: the membership application is collected on the FluentCart checkout page, FluentCart payments set membership state (Paid-YYYY tags, member_type, paid_through), applications are tracked until they are paid, mailed checks are reconciled in batch, and WordPress accounts get the role of their membership. Includes the PMPro → FluentCRM migration toolkit.
- * Version:           4.52.0
+ * Version:           4.53.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Requires Plugins:  fluent-crm
@@ -16,7 +16,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'MY_IAPSNJ_VERSION', '4.52.0' );
+define( 'MY_IAPSNJ_VERSION', '4.53.1' );
 define( 'MY_IAPSNJ_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'MY_IAPSNJ_URL',     plugin_dir_url( __FILE__ ) );
 define( 'MY_IAPSNJ_FILE',    __FILE__ );
@@ -83,6 +83,7 @@ final class My_IAPSNJ_Plugin {
         self::maybe_upgrade();
 
         My_IAPSNJ_Engine::get_instance();
+        My_IAPSNJ_Crm_Fields::register_hooks();
         My_IAPSNJ_Admin::get_instance();
         My_IAPSNJ_REST_API::get_instance();
         My_IAPSNJ_Reports::register_hooks();
