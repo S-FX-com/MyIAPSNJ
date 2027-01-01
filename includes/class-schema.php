@@ -26,6 +26,8 @@ final class My_IAPSNJ_Schema {
     // through today or later, or comped). Added on payment, removed by the
     // daily expiry job. Paid-YYYY tags are history and are never removed.
     const TAG_ACTIVE           = 'member-active';
+    const TAG_FORMER           = 'former-member';
+    const TAG_DECEASED         = 'deceased';
 
     // ---- Custom fields (slug) --------------------------------------------
     const FIELD_MEMBER_TYPE    = 'member_type';
@@ -37,6 +39,9 @@ final class My_IAPSNJ_Schema {
     const FIELD_RANK           = 'iapsnj_rank';
     const FIELD_JOIN_DATE      = 'join_date';
     const FIELD_LEGACY_LEVEL   = 'legacy_pmpro_level';
+    const FIELD_MEMBER_STATUS  = 'member_status';
+    const FIELD_EXPIRATION     = 'expiration_date';
+    const FIELD_ELO_TITLE      = 'elo_title';
     const FIELD_RETIREMENT_DATE = 'retirement_date';
     const FIELD_REFERRED_BY    = 'referred_by';
     // Profile fields collected by the checkout application (ACF-era slugs,
@@ -51,13 +56,21 @@ final class My_IAPSNJ_Schema {
     const FIELD_COMPANY_NAME   = 'company_name';
     const FIELD_COMPANY_TITLE  = 'company_title';
     const FIELD_COMPANY_TYPE   = 'company_type';
-    const FIELD_ELO_TITLE      = 'elo_title';
 
     // ---- member_type values (stored as displayed) ------------------------
     const TYPE_REGULAR   = 'Regular';
     const TYPE_ASSOCIATE = 'Associate';
     const TYPE_LIFETIME  = 'Lifetime';
     const TYPE_HONORARY  = 'Honorary';
+
+    // ---- member_status values (stored as displayed) ----------------------
+    const STATUS_ACTIVE   = 'Active';
+    const STATUS_INACTIVE = 'Inactive';
+    const STATUS_LIFETIME = 'Lifetime';
+    const STATUS_DECEASED = 'Deceased';
+
+    /** FluentCRM custom-field group for membership state. */
+    const GROUP_MEMBERSHIP = 'Membership';
 
     /** @var array<string,int> slug → tag id, per request */
     private static array $tag_cache = [];
@@ -68,6 +81,40 @@ final class My_IAPSNJ_Schema {
      */
     public static function member_types(): array {
         return [ self::TYPE_REGULAR, self::TYPE_ASSOCIATE, self::TYPE_LIFETIME, self::TYPE_HONORARY ];
+    }
+
+    /**
+     * Member Status dropdown values, in the order FluentCRM already uses.
+     *
+     * @return string[]
+     */
+    public static function member_statuses(): array {
+        return [ self::STATUS_ACTIVE, self::STATUS_INACTIVE, self::STATUS_LIFETIME, self::STATUS_DECEASED ];
+    }
+
+    /**
+     * Membership custom fields, in the single "Membership" group order.
+     *
+     * @return string[]
+     */
+    public static function membership_field_slugs(): array {
+        return [
+            self::FIELD_MEMBER_NUMBER,
+            self::FIELD_MEMBER_TYPE,
+            self::FIELD_JOIN_DATE,
+            self::FIELD_PAID_THROUGH,
+            self::FIELD_ELO_TITLE,
+            self::FIELD_MEMBER_STATUS,
+        ];
+    }
+
+    /**
+     * Fields the one-time schema command exports and then removes.
+     *
+     * @return string[]
+     */
+    public static function retired_membership_fields(): array {
+        return [ self::FIELD_EXPIRATION, self::FIELD_LEGACY_LEVEL ];
     }
 
     public static function member_type_rank( string $type ): int {
@@ -159,6 +206,8 @@ final class My_IAPSNJ_Schema {
             self::TAG_HONORARY      => 'Honorary',
             self::TAG_LIFETIME      => 'Lifetime',
             self::TAG_ACTIVE        => 'Member-Active',
+            self::TAG_FORMER        => 'Former Member',
+            self::TAG_DECEASED      => 'Deceased',
         ];
     }
 
@@ -205,7 +254,7 @@ final class My_IAPSNJ_Schema {
             self::FIELD_PAID_THROUGH,
             self::FIELD_MEMBER_NUMBER,
             self::FIELD_JOIN_DATE,
-            self::FIELD_LEGACY_LEVEL,
+            self::FIELD_MEMBER_STATUS,
         ];
     }
 
@@ -278,9 +327,10 @@ final class My_IAPSNJ_Schema {
                 'type'  => 'date',
             ],
             [
-                'slug'  => self::FIELD_LEGACY_LEVEL,
-                'label' => 'Legacy PMPro Level',
-                'type'  => 'text',
+                'slug'    => self::FIELD_MEMBER_STATUS,
+                'label'   => 'Member Status',
+                'type'    => 'select-one',
+                'options' => self::member_statuses(),
             ],
             [
                 'slug'  => self::FIELD_RETIREMENT_DATE,
@@ -451,7 +501,8 @@ final class My_IAPSNJ_Schema {
             if ( isset( $have[ $def['slug'] ] ) ) {
                 continue;
             }
-            $fields[]  = array_merge( [ 'group' => 'default' ], $def );
+            $group     = in_array( $def['slug'], self::membership_field_slugs(), true ) ? self::GROUP_MEMBERSHIP : 'default';
+            $fields[]  = array_merge( [ 'group' => $group ], $def );
             $created[] = $def['slug'];
         }
         if ( $created ) {
@@ -525,6 +576,19 @@ final class My_IAPSNJ_Schema {
                 self::$tag_cache[ $t->slug ] = (int) $t->id;
                 $result[ $t->slug ]          = (int) $t->id;
             }
+            // Former Member / Deceased may already exist under another slug;
+            // reuse the tag with that title rather than creating a duplicate.
+            $statics = self::static_tags();
+            foreach ( $missing as $slug ) {
+                if ( isset( $result[ $slug ] ) || ! isset( $statics[ $slug ] ) ) {
+                    continue;
+                }
+                $by_title = Tag::where( 'title', $statics[ $slug ] )->first();
+                if ( $by_title ) {
+                    self::$tag_cache[ $slug ] = (int) $by_title->id;
+                    $result[ $slug ]          = (int) $by_title->id;
+                }
+            }
             $create = [];
             foreach ( $missing as $slug ) {
                 if ( isset( $result[ $slug ] ) ) {
@@ -532,7 +596,6 @@ final class My_IAPSNJ_Schema {
                 }
                 $year    = self::year_from_paid_slug( $slug );
                 $card    = self::year_from_card_slug( $slug );
-                $statics = self::static_tags();
                 $title   = $year ? self::paid_tag_title( $year ) : ( $card ? self::card_tag_title( $card ) : ( $statics[ $slug ] ?? ucwords( str_replace( '-', ' ', $slug ) ) ) );
                 $create[] = [ 'slug' => $slug, 'title' => $title ];
             }
@@ -552,14 +615,19 @@ final class My_IAPSNJ_Schema {
      * @return string[]
      */
     public static function managed_tag_slugs( Subscriber $subscriber ): array {
-        $out = [];
+        $out     = [];
+        $statics = self::static_tags();
+        $by_title = array_flip( $statics );
         foreach ( $subscriber->tags()->get() as $tag ) {
-            $slug = (string) $tag->slug;
-            if ( self::year_from_paid_slug( $slug ) || isset( self::static_tags()[ $slug ] ) ) {
+            $slug  = (string) $tag->slug;
+            $title = (string) $tag->title;
+            if ( self::year_from_paid_slug( $slug ) || isset( $statics[ $slug ] ) ) {
                 $out[] = $slug;
+            } elseif ( isset( $by_title[ $title ] ) ) {
+                $out[] = $by_title[ $title ];
             }
         }
-        return $out;
+        return array_values( array_unique( $out ) );
     }
 
     /**
@@ -652,7 +720,7 @@ final class My_IAPSNJ_Schema {
                 return true;
             }
         }
-        foreach ( [ self::FIELD_MEMBER_TYPE, self::FIELD_PAID_THROUGH, self::FIELD_JOIN_DATE ] as $slug ) {
+        foreach ( [ self::FIELD_MEMBER_TYPE, self::FIELD_PAID_THROUGH, self::FIELD_JOIN_DATE, self::FIELD_MEMBER_STATUS ] as $slug ) {
             if ( trim( self::field( $subscriber, $slug ) ) !== '' ) {
                 return true;
             }

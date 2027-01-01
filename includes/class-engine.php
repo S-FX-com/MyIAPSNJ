@@ -228,8 +228,13 @@ class My_IAPSNJ_Engine {
      * 'unlinked'; the migration's link_subscribers step links them).
      * Idempotent; direct table writes, no automations.
      *
+     * Comparisons use BINARY so a column collation of utf8mb4_general_ci
+     * cannot clash with CAST(... AS CHAR) in the connection collation
+     * (utf8mb4_unicode_520_ci on this site). That clash made every SELECT
+     * fail with "Illegal mix of collations" and the daily job report 0.
+     *
      * @param bool $dry Count only.
-     * @return array{filled:int,corrected:int,unlinked:int,dry:bool}
+     * @return array{filled:int,corrected:int,unlinked:int,dry:bool,error:string}
      */
     public static function backfill_member_numbers( bool $dry = false ): array {
         global $wpdb;
@@ -238,27 +243,43 @@ class My_IAPSNJ_Engine {
         $users = $wpdb->users;
         $slug  = My_IAPSNJ_Schema::FIELD_MEMBER_NUMBER;
         $now   = current_time( 'mysql', true );
+        $report = [ 'filled' => 0, 'corrected' => 0, 'unlinked' => 0, 'dry' => $dry, 'error' => '' ];
 
         // phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- identifiers are the plugin's own, values are prepared
-        $has_row   = "EXISTS (SELECT 1 FROM {$meta} m WHERE m.subscriber_id = s.id AND m.object_type = 'custom_field' AND m.`key` = %s)";
-        $filled    = (int) $wpdb->get_var( $wpdb->prepare(
+        $has_row = "EXISTS (SELECT 1 FROM {$meta} m WHERE m.subscriber_id = s.id AND m.object_type = 'custom_field' AND m.`key` = %s)";
+        $filled  = $wpdb->get_var( $wpdb->prepare(
             "SELECT COUNT(*) FROM {$subs} s INNER JOIN {$users} u ON u.ID = s.user_id
              WHERE s.user_id > 0 AND NOT EXISTS (SELECT 1 FROM {$meta} m WHERE m.subscriber_id = s.id AND m.object_type = 'custom_field' AND m.`key` = %s AND TRIM(COALESCE(m.`value`, '')) <> '')",
             $slug
         ) );
-        $differing = (array) $wpdb->get_results( $wpdb->prepare(
+        if ( self::log_db_error( 'member-number fill count' ) ) {
+            $report['error'] = (string) $wpdb->last_error;
+            return $report;
+        }
+        $differing = $wpdb->get_results( $wpdb->prepare(
             "SELECT s.id AS id, MAX(TRIM(m.`value`)) AS old FROM {$subs} s
              INNER JOIN {$users} u ON u.ID = s.user_id
              INNER JOIN {$meta} m ON m.subscriber_id = s.id AND m.object_type = 'custom_field' AND m.`key` = %s
-             WHERE s.user_id > 0 AND TRIM(COALESCE(m.`value`, '')) <> '' AND TRIM(m.`value`) <> CAST(s.user_id AS CHAR)
-               AND NOT EXISTS (SELECT 1 FROM {$meta} ok WHERE ok.subscriber_id = s.id AND ok.object_type = 'custom_field' AND ok.`key` = %s AND TRIM(ok.`value`) = CAST(s.user_id AS CHAR))
+             WHERE s.user_id > 0 AND TRIM(COALESCE(m.`value`, '')) <> '' AND BINARY TRIM(m.`value`) <> BINARY CAST(s.user_id AS CHAR)
+               AND NOT EXISTS (SELECT 1 FROM {$meta} ok WHERE ok.subscriber_id = s.id AND ok.object_type = 'custom_field' AND ok.`key` = %s AND BINARY TRIM(ok.`value`) = BINARY CAST(s.user_id AS CHAR))
              GROUP BY s.id",
             $slug,
             $slug
         ) );
-        $unlinked = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$subs} WHERE user_id IS NULL OR user_id = 0" );
-        $report   = [ 'filled' => $filled, 'corrected' => count( $differing ), 'unlinked' => $unlinked, 'dry' => $dry ];
-        if ( $dry || ( ! $filled && ! $differing ) ) {
+        if ( self::log_db_error( 'member-number differ count' ) ) {
+            $report['error'] = (string) $wpdb->last_error;
+            return $report;
+        }
+        $unlinked = $wpdb->get_var( "SELECT COUNT(*) FROM {$subs} WHERE user_id IS NULL OR user_id = 0" );
+        if ( self::log_db_error( 'member-number unlinked count' ) ) {
+            $report['error'] = (string) $wpdb->last_error;
+            return $report;
+        }
+        $differing = (array) $differing;
+        $report['filled']    = (int) $filled;
+        $report['corrected'] = count( $differing );
+        $report['unlinked']  = (int) $unlinked;
+        if ( $dry || ( ! $report['filled'] && ! $differing ) ) {
             return $report;
         }
 
@@ -275,10 +296,14 @@ class My_IAPSNJ_Engine {
         $wpdb->query( $wpdb->prepare(
             "UPDATE {$meta} m INNER JOIN {$subs} s ON s.id = m.subscriber_id INNER JOIN {$users} u ON u.ID = s.user_id
              SET m.`value` = CAST(s.user_id AS CHAR), m.updated_at = %s
-             WHERE m.object_type = 'custom_field' AND m.`key` = %s AND s.user_id > 0 AND TRIM(COALESCE(m.`value`, '')) <> CAST(s.user_id AS CHAR)",
+             WHERE m.object_type = 'custom_field' AND m.`key` = %s AND s.user_id > 0 AND BINARY TRIM(COALESCE(m.`value`, '')) <> BINARY CAST(s.user_id AS CHAR)",
             $now,
             $slug
         ) );
+        if ( self::log_db_error( 'member-number update' ) ) {
+            $report['error'] = (string) $wpdb->last_error;
+            return $report;
+        }
         // Contacts with no row at all.
         $wpdb->query( $wpdb->prepare(
             "INSERT INTO {$meta} (subscriber_id, created_by, object_type, `key`, `value`, created_at, updated_at)
@@ -290,8 +315,23 @@ class My_IAPSNJ_Engine {
             $now,
             $slug
         ) );
+        if ( self::log_db_error( 'member-number insert' ) ) {
+            $report['error'] = (string) $wpdb->last_error;
+        }
         // phpcs:enable
         return $report;
+    }
+
+    /**
+     * Log a $wpdb failure. Returns true when last_error is set.
+     */
+    private static function log_db_error( string $what ): bool {
+        global $wpdb;
+        if ( $wpdb->last_error === '' ) {
+            return false;
+        }
+        error_log( 'My IAPSNJ: ' . $what . ' failed: ' . $wpdb->last_error );
+        return true;
     }
 
     /**
@@ -476,6 +516,7 @@ class My_IAPSNJ_Engine {
         $sub = Subscriber::where( 'user_id', $user_id )->first();
         if ( $sub instanceof Subscriber ) {
             self::remember_subscriber_link( $user_id, (int) $sub->id );
+            self::sync_member_number( (int) $sub->id, $user_id );
             return $sub;
         }
 

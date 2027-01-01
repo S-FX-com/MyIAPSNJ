@@ -1371,7 +1371,7 @@ class My_IAPSNJ_Admin {
             <h2><?php esc_html_e( 'CRM schema', 'my-iapsnj' ); ?></h2>
             <p class="description"><?php echo esc_html( sprintf(
                 /* translators: %s: comma-separated custom field slugs */
-                __( 'Creates any missing tags (Paid-YYYY, Member-Active, Payment-Pending-Check, Checkout-Abandoned, Honorary, Lifetime) and custom fields (%s). Existing tags and fields are never modified.', 'my-iapsnj' ),
+                __( 'Creates any missing tags (Paid-YYYY, Member-Active, Former Member, Deceased, Payment-Pending-Check, Checkout-Abandoned, Honorary, Lifetime) and custom fields (%s). Existing tags and fields are never modified. Membership field groups and retired fields are changed only by wp iapsnj membership-schema.', 'my-iapsnj' ),
                 implode( ', ', array_column( My_IAPSNJ_Schema::required_fields(), 'slug' ) )
             ) ); ?></p>
             <p><label><?php esc_html_e( 'Paid-YYYY years', 'my-iapsnj' ); ?> <input type="text" id="fcrm-schema-years" value="<?php echo esc_attr( '2024-' . ( (int) wp_date( 'Y' ) + 5 ) ); ?>" class="small-text" style="width:110px"></label>

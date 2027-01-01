@@ -664,9 +664,20 @@ class My_IAPSNJ_Membership {
         // renewal, whatever kind the application was stamped with at checkout.
         $is_new = ! $had_history;
 
-        // ---- join_date: the first payment, never overwritten ---------------
-        if ( My_IAPSNJ_Schema::field( $subscriber, My_IAPSNJ_Schema::FIELD_JOIN_DATE ) === '' && $is_new ) {
-            My_IAPSNJ_Schema::set_fields( $subscriber, [ My_IAPSNJ_Schema::FIELD_JOIN_DATE => $plan['as_of'] ] );
+        // ---- join_date: whenever empty, never overwrite a valid date ------
+        $join_now = My_IAPSNJ_Dates::normalize_join_date( My_IAPSNJ_Schema::field( $subscriber, My_IAPSNJ_Schema::FIELD_JOIN_DATE ) );
+        if ( $join_now === '' ) {
+            $proposed = My_IAPSNJ_Crm_Fields::proposed_join_date( $subscriber, $plan['as_of'] );
+            if ( $proposed['date'] !== '' ) {
+                My_IAPSNJ_Schema::set_fields( $subscriber, [ My_IAPSNJ_Schema::FIELD_JOIN_DATE => $proposed['date'] ] );
+            }
+        } elseif ( $join_now !== My_IAPSNJ_Schema::field( $subscriber, My_IAPSNJ_Schema::FIELD_JOIN_DATE ) ) {
+            My_IAPSNJ_Schema::set_fields( $subscriber, [ My_IAPSNJ_Schema::FIELD_JOIN_DATE => $join_now ] );
+        }
+
+        // ---- member_status (Deceased is never overwritten) ----------------
+        if ( ! My_IAPSNJ_Crm_Fields::is_deceased( $subscriber ) ) {
+            My_IAPSNJ_Crm_Fields::sync_status( $subscriber, false );
         }
 
         $applied = [
@@ -756,6 +767,11 @@ class My_IAPSNJ_Membership {
     public static function state_of( array $custom ): string {
         $type = $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_TYPE ] ?? '';
         $type = is_array( $type ) ? (string) reset( $type ) : (string) $type;
+        $status = $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '';
+        $status = is_array( $status ) ? (string) reset( $status ) : (string) $status;
+        if ( $status === My_IAPSNJ_Schema::STATUS_DECEASED ) {
+            return 'deceased';
+        }
         if ( $type === '' ) {
             return '';
         }
@@ -778,8 +794,19 @@ class My_IAPSNJ_Membership {
         }
         $state = self::state_of( $custom );
         $out   = [ 'state' => $state, 'tag' => '', 'role' => '' ];
+        if ( $current_tags === null ) {
+            $current_tags = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
+        }
+        if ( $state === 'deceased' || in_array( My_IAPSNJ_Schema::TAG_DECEASED, $current_tags, true ) ) {
+            // Never reactivate or expire a deceased contact.
+            My_IAPSNJ_Crm_Fields::sync_status( $subscriber, false );
+            $out['state'] = 'deceased';
+            return $out;
+        }
         if ( $state === '' ) {
-            return self::reconcile_non_member( $subscriber, $current_tags, $out );
+            $done = self::reconcile_non_member( $subscriber, $current_tags, $out );
+            My_IAPSNJ_Crm_Fields::sync_status( $subscriber, false );
+            return $done;
         }
         $ids    = My_IAPSNJ_Schema::tag_ids( [ My_IAPSNJ_Schema::TAG_ACTIVE ] );
         $tag_id = (int) ( $ids[ My_IAPSNJ_Schema::TAG_ACTIVE ] ?? 0 );
@@ -811,6 +838,7 @@ class My_IAPSNJ_Membership {
              */
             do_action( 'my_iapsnj/membership_expired', $subscriber, $custom );
         }
+        My_IAPSNJ_Crm_Fields::sync_status( $subscriber, false );
         return $out;
     }
 
@@ -925,9 +953,10 @@ class My_IAPSNJ_Membership {
         $meta = $wpdb->prefix . 'fc_subscriber_meta';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $rows = $wpdb->get_results( $wpdb->prepare(
-            "SELECT subscriber_id, `key`, value FROM {$meta} WHERE object_type = 'custom_field' AND `key` IN (%s, %s)", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            "SELECT subscriber_id, `key`, value FROM {$meta} WHERE object_type = 'custom_field' AND `key` IN (%s, %s, %s)", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
             My_IAPSNJ_Schema::FIELD_MEMBER_TYPE,
-            My_IAPSNJ_Schema::FIELD_PAID_THROUGH
+            My_IAPSNJ_Schema::FIELD_PAID_THROUGH,
+            My_IAPSNJ_Schema::FIELD_MEMBER_STATUS
         ), ARRAY_A );
         $contacts = [];
         foreach ( (array) $rows as $r ) {
@@ -935,8 +964,9 @@ class My_IAPSNJ_Membership {
             $contacts[ (int) $r['subscriber_id'] ][ (string) $r['key'] ] = is_array( $value ) ? (string) reset( $value ) : (string) $value;
         }
 
-        $ids    = My_IAPSNJ_Schema::tag_ids( [ My_IAPSNJ_Schema::TAG_ACTIVE ] );
+        $ids    = My_IAPSNJ_Schema::tag_ids( [ My_IAPSNJ_Schema::TAG_ACTIVE, My_IAPSNJ_Schema::TAG_DECEASED ] );
         $tag_id = (int) ( $ids[ My_IAPSNJ_Schema::TAG_ACTIVE ] ?? 0 );
+        $dead_id = (int) ( $ids[ My_IAPSNJ_Schema::TAG_DECEASED ] ?? 0 );
         $pivot  = $wpdb->prefix . 'fc_subscriber_pivot';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $tagged = $tag_id ? array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare(
@@ -945,11 +975,20 @@ class My_IAPSNJ_Membership {
             $tag_id
         ) ) ) : [];
         $tagged = array_flip( $tagged );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        $deceased = $dead_id ? array_flip( array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare(
+            "SELECT subscriber_id FROM {$pivot} WHERE object_type = %s AND object_id = %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+            'FluentCrm\App\Models\Tag',
+            $dead_id
+        ) ) ) ) : [];
 
         $work = [];
         foreach ( $contacts as $sid => $custom ) {
+            if ( isset( $deceased[ $sid ] ) ) {
+                continue;
+            }
             $state = self::state_of( $custom );
-            if ( $state === '' ) {
+            if ( $state === '' || $state === 'deceased' ) {
                 continue;
             }
             $report[ $state ]++;
@@ -1031,9 +1070,31 @@ class My_IAPSNJ_Membership {
         // Backstop: any contact whose member_number is not its user ID (edited
         // through a path that fires no event, imported, linked since) is put right.
         try {
-            My_IAPSNJ_Engine::backfill_member_numbers();
+            $numbers = My_IAPSNJ_Engine::backfill_member_numbers();
+            if ( ! empty( $numbers['error'] ) ) {
+                error_log( 'My IAPSNJ: daily member-number run failed: ' . $numbers['error'] );
+            } else {
+                error_log( sprintf(
+                    'My IAPSNJ: daily member-number run filled %d, replaced %d, unlinked %d.',
+                    (int) $numbers['filled'],
+                    (int) $numbers['corrected'],
+                    (int) $numbers['unlinked']
+                ) );
+            }
         } catch ( \Throwable $e ) {
             error_log( 'My IAPSNJ: daily member-number run failed: ' . $e->getMessage() );
+        }
+        try {
+            $types = My_IAPSNJ_Crm_Fields::reconcile_member_types( false );
+            error_log( sprintf( 'My IAPSNJ: daily member-type reconcile checked %d, changed %d.', (int) $types['checked'], (int) $types['changed'] ) );
+        } catch ( \Throwable $e ) {
+            error_log( 'My IAPSNJ: daily member-type reconcile failed: ' . $e->getMessage() );
+        }
+        try {
+            $status = My_IAPSNJ_Crm_Fields::reconcile_statuses( false, false );
+            error_log( sprintf( 'My IAPSNJ: daily member-status reconcile checked %d, changed %d, deceased %d.', (int) $status['checked'], (int) $status['changed'], (int) $status['deceased'] ) );
+        } catch ( \Throwable $e ) {
+            error_log( 'My IAPSNJ: daily member-status reconcile failed: ' . $e->getMessage() );
         }
     }
 

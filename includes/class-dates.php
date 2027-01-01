@@ -35,6 +35,51 @@ final class My_IAPSNJ_Dates {
     }
 
     /**
+     * A stored join date as Y-m-d. Accepts Y-m-d and US M/D/YYYY (with or
+     * without leading zeros). Returns '' when the value cannot be read as a
+     * real calendar date. Does not use strtotime(): "2/5/1992" must stay
+     * 5 February, never 2 May.
+     */
+    public static function normalize_join_date( $value ): string {
+        $value = trim( (string) $value );
+        if ( $value === '' ) {
+            return '';
+        }
+        $strict = \DateTime::createFromFormat( 'Y-m-d', $value, new \DateTimeZone( 'UTC' ) );
+        if ( $strict && $strict->format( 'Y-m-d' ) === $value ) {
+            return $value;
+        }
+        if ( preg_match( '/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/', $value, $m ) ) {
+            $mo = (int) $m[1];
+            $d  = (int) $m[2];
+            $y  = (int) $m[3];
+            if ( checkdate( $mo, $d, $y ) ) {
+                return sprintf( '%04d-%02d-%02d', $y, $mo, $d );
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Calendar date (site timezone) of a UTC MySQL DATETIME, or of a date
+     * string that already starts with Y-m-d. '' when unreadable.
+     */
+    public static function mysql_to_ymd( $mysql, bool $utc = true ): string {
+        $mysql = trim( (string) $mysql );
+        if ( $mysql === '' || strpos( $mysql, '0000-00-00' ) === 0 ) {
+            return '';
+        }
+        if ( preg_match( '/^(\d{4}-\d{2}-\d{2})/', $mysql, $m ) && ! $utc ) {
+            return self::ymd( $m[1] );
+        }
+        $ts = self::mysql_utc_to_ts( $mysql );
+        if ( $ts <= 0 && preg_match( '/^(\d{4}-\d{2}-\d{2})/', $mysql, $m ) ) {
+            return self::ymd( $m[1] );
+        }
+        return $ts > 0 ? wp_date( 'Y-m-d', $ts ) : '';
+    }
+
+    /**
      * Format a calendar date string for display. No timezone shift.
      */
     public static function ymd_display( $ymd, string $format = 'M j, Y' ): string {

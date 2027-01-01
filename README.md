@@ -140,6 +140,9 @@ Documentation: [`docs/phase1-findings.md`](docs/phase1-findings.md) ·
   payment and taken away by a daily WP-Cron job once `paid_through` is past
   (grace period configurable); `wp iapsnj expire` and a Preview / Apply
   button on Membership → Overview → Lapsed. `Paid-YYYY` history is never removed.
+  `member_status` follows the same rule (Active / Inactive / Lifetime);
+  Deceased is manual and is never overwritten. Lapsed contacts get the
+  Former Member tag.
 * **Migration toolkit** — census, subscriber linking, address consolidation,
   Paid-YYYY backfill, Honorary/Lifetime from `pmpro_memberships_users`,
   member state, login verification, reconciliation, PMPro order CSV export.
@@ -408,7 +411,17 @@ wp iapsnj crm-schema [--years=2024-2032]
 wp iapsnj offline-label --label="Pay by Check" [--instructions="…"]
 wp iapsnj phones [--dry-run]
 wp iapsnj capitalize [--dry-run]
+wp iapsnj member-numbers [--dry-run]
+wp iapsnj membership-schema [--apply] [--dir=<path>]
+wp iapsnj membership-backfill [--apply] [--dir=<path>] [--level-map=…]
+wp iapsnj membership-rollback --file=<path> [--apply]
 ```
+
+`membership-schema` and `membership-backfill` are a dry run unless `--apply`
+is passed. Each run writes a CSV of proposed changes; apply also writes a
+rollback JSON. Schema apply exports `expiration_date` and
+`legacy_pmpro_level` before removing them. These commands do not run on
+plugin update.
 
 Steps: `census`, `link_subscribers`, `consolidate_addresses`,
 `backfill_year_tags`, `migrate_comped`, `set_member_state`, `verify_logins`,
@@ -461,6 +474,7 @@ Deactivation deletes nothing.
 ```
 my-iapsnj.php                     Bootstrap, activation, data migrations
 includes/class-schema.php         CRM tags/fields/member types + ensure_crm_schema()
+includes/class-crm-fields.php     Membership group, status/tag sync, one-time schema + backfill
 includes/class-dates.php          Timezone-safe date helpers (P1-4)
 includes/class-membership.php     FluentCart → CRM membership state, notification
 includes/class-checkout-fields.php Checkout Builder forms on the FluentCart checkout, renewal link

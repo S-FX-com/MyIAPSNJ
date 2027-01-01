@@ -22,6 +22,12 @@ schema, runbook, automations, forms, UAT matrix, what is not in git).
   The one exception is `member_number`, which *is* the linked WordPress user
   ID (`My_IAPSNJ_Engine::sync_member_number()` / `backfill_member_numbers()`):
   never offer it for editing or write any other value to it.
+  Membership custom fields live in the FluentCRM group `Membership`
+  (`My_IAPSNJ_Schema::membership_field_slugs()`). `member_status` is derived
+  from tags + `paid_through` + `member_type` (`My_IAPSNJ_Crm_Fields`);
+  Deceased is manual and wins. Group merge and removal of `expiration_date`
+  / `legacy_pmpro_level` run only via `wp iapsnj membership-schema --apply`,
+  never on plugin update.
 - The membership application is collected **on the FluentCart checkout page**
   (hooks `fluent_cart/before_payment_methods`, `checkout/validate_data`,
   `checkout/prepare_other_data`, `checkout/form_data_changed`). Fluent Forms is
