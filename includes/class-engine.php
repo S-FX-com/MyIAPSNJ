@@ -470,7 +470,9 @@ class My_IAPSNJ_Engine {
             return '';
         }
         $expired = self::expired_role();
-        $role    = My_IAPSNJ_Schema::is_active_state( $type, $pt ) ? $map[ $type ] : $expired;
+        $tags    = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
+        $active  = My_IAPSNJ_Schema::is_active_state( $type, $pt ) || My_IAPSNJ_Schema::has_lifetime_tag( $tags );
+        $role    = $active ? $map[ $type ] : $expired;
         if ( $role === '' || $role === 'administrator' || ! get_role( $role ) ) {
             return '';
         }

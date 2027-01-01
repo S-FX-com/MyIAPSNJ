@@ -147,8 +147,9 @@ Action `my_iapsnj/membership_expired` fires per lapsed contact.
 |---|---|---|
 | Status Deceased **or** tag Deceased | Deceased | Deceased on; Member-Active off. Former Member is left as it is. |
 | `member_type` Lifetime **or** tag Lifetime | Lifetime | Lifetime + Member-Active; Former Member off. Never expires. |
-| In good standing (`paid_through` + grace, or Honorary) | Active | Member-Active on; Former Member off. |
+| In good standing (`paid_through` + grace, or Honorary) | Active | Member-Active on; Former Member off. A leftover Member-Active tag does not keep a lapsed member Active. |
 | Lapsed member, or tag Former Member | Inactive | Former Member on; Member-Active off. |
+| No `member_type` and no Former Member / Lifetime / Deceased tag | *(cleared)* | Member-Active, Former Member, and `lifetime` come off. A full refund of a first payment takes this path. |
 
 Paid / renewal (`order_paid`) sets Active (or Lifetime for a Lifetime product) and keeps Member-Active as before, unless the contact is Deceased. Lapse (daily expiry) sets Inactive and adds Former Member. Setting Deceased by hand on the status **or** the tag writes the other. Automation never overwrites Deceased and never reactivates or expires those contacts.
 

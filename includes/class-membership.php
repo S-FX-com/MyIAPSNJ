@@ -759,18 +759,28 @@ class My_IAPSNJ_Membership {
     // -----------------------------------------------------------------------
 
     /**
-     * 'active' (comped, or paid through today or later), 'expired'
-     * (paid_through in the past or missing), '' (no member_type: not a member).
+     * 'active' (comped, Lifetime tag, or paid through today or later),
+     * 'expired' (paid_through in the past or missing), '' (no member_type
+     * and no Lifetime tag: not a member), 'deceased'.
+     *
+     * Lifetime tags (`lifetime` and the older `lifetime-member`) count as
+     * active even when member_type is not Lifetime, so the daily expiry
+     * job does not remove Member-Active that status reconcile would add
+     * back on the same run.
      *
      * @param array<string,mixed> $custom contact custom fields
+     * @param string[]            $tags   managed tag slugs
      */
-    public static function state_of( array $custom ): string {
+    public static function state_of( array $custom, array $tags = [] ): string {
         $type = $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_TYPE ] ?? '';
         $type = is_array( $type ) ? (string) reset( $type ) : (string) $type;
         $status = $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '';
         $status = is_array( $status ) ? (string) reset( $status ) : (string) $status;
-        if ( $status === My_IAPSNJ_Schema::STATUS_DECEASED ) {
+        if ( $status === My_IAPSNJ_Schema::STATUS_DECEASED || in_array( My_IAPSNJ_Schema::TAG_DECEASED, $tags, true ) ) {
             return 'deceased';
+        }
+        if ( $type === My_IAPSNJ_Schema::TYPE_LIFETIME || My_IAPSNJ_Schema::has_lifetime_tag( $tags ) ) {
+            return 'active';
         }
         if ( $type === '' ) {
             return '';
@@ -792,11 +802,11 @@ class My_IAPSNJ_Membership {
         if ( $custom === null ) {
             $custom = $subscriber->custom_fields();
         }
-        $state = self::state_of( $custom );
-        $out   = [ 'state' => $state, 'tag' => '', 'role' => '' ];
-        if ( $current_tags === null ) {
-            $current_tags = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
-        }
+        // Always read the live tags. Callers such as the expiry job pass a
+        // partial list (Member-Active only), which would hide a Lifetime tag.
+        $current_tags = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
+        $state        = self::state_of( $custom, $current_tags );
+        $out          = [ 'state' => $state, 'tag' => '', 'role' => '' ];
         if ( $state === 'deceased' || in_array( My_IAPSNJ_Schema::TAG_DECEASED, $current_tags, true ) ) {
             // Never reactivate or expire a deceased contact.
             My_IAPSNJ_Crm_Fields::sync_status( $subscriber, false );
@@ -964,9 +974,12 @@ class My_IAPSNJ_Membership {
             $contacts[ (int) $r['subscriber_id'] ][ (string) $r['key'] ] = is_array( $value ) ? (string) reset( $value ) : (string) $value;
         }
 
-        $ids    = My_IAPSNJ_Schema::tag_ids( [ My_IAPSNJ_Schema::TAG_ACTIVE, My_IAPSNJ_Schema::TAG_DECEASED ] );
+        $ids    = My_IAPSNJ_Schema::tag_ids( [ My_IAPSNJ_Schema::TAG_ACTIVE, My_IAPSNJ_Schema::TAG_DECEASED, My_IAPSNJ_Schema::TAG_LIFETIME ] );
         $tag_id = (int) ( $ids[ My_IAPSNJ_Schema::TAG_ACTIVE ] ?? 0 );
         $dead_id = (int) ( $ids[ My_IAPSNJ_Schema::TAG_DECEASED ] ?? 0 );
+        $life_id = (int) ( $ids[ My_IAPSNJ_Schema::TAG_LIFETIME ] ?? 0 );
+        $legacy_life = \FluentCrm\App\Models\Tag::where( 'slug', My_IAPSNJ_Schema::TAG_LIFETIME_MEMBER )->first();
+        $legacy_life_id = $legacy_life ? (int) $legacy_life->id : 0;
         $pivot  = $wpdb->prefix . 'fc_subscriber_pivot';
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery
         $tagged = $tag_id ? array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare(
@@ -981,13 +994,23 @@ class My_IAPSNJ_Membership {
             'FluentCrm\App\Models\Tag',
             $dead_id
         ) ) ) ) : [];
+        $lifetime_ids = array_values( array_filter( [ $life_id, $legacy_life_id ] ) );
+        $lifetime = [];
+        if ( $lifetime_ids ) {
+            $in = implode( ',', array_map( 'intval', $lifetime_ids ) );
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
+            $lifetime = array_flip( array_map( 'intval', (array) $wpdb->get_col(
+                "SELECT DISTINCT subscriber_id FROM {$pivot} WHERE object_type = 'FluentCrm\\App\\Models\\Tag' AND object_id IN ({$in})"
+            ) ) );
+        }
 
         $work = [];
         foreach ( $contacts as $sid => $custom ) {
             if ( isset( $deceased[ $sid ] ) ) {
                 continue;
             }
-            $state = self::state_of( $custom );
+            $contact_tags = isset( $lifetime[ $sid ] ) ? [ My_IAPSNJ_Schema::TAG_LIFETIME ] : [];
+            $state = self::state_of( $custom, $contact_tags );
             if ( $state === '' || $state === 'deceased' ) {
                 continue;
             }
