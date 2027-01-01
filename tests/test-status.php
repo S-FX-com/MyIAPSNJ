@@ -11,6 +11,9 @@ if ( ! function_exists( 'wp_date' ) ) {
         return gmdate( $format, $ts ?? time() );
     }
 }
+if ( ! defined( 'DAY_IN_SECONDS' ) ) {
+    define( 'DAY_IN_SECONDS', 86400 );
+}
 
 class My_IAPSNJ_Plugin {
     public static function settings(): array {
@@ -110,6 +113,53 @@ expect(
     'expired',
     'lapsed regular without lifetime tag expires'
 );
+
+// Grace: status derivation and the expiry job share is_active_state().
+$yesterday = gmdate( 'Y-m-d', strtotime( $today . ' UTC' ) - DAY_IN_SECONDS );
+expect(
+    My_IAPSNJ_Crm_Fields::derive_status(
+        [ 'member_type' => 'Regular', 'paid_through' => $yesterday ],
+        [ 'member-active' ]
+    ),
+    My_IAPSNJ_Membership::state_of(
+        [ 'member_type' => 'Regular', 'paid_through' => $yesterday ],
+        [ 'member-active' ]
+    ) === 'expired' ? 'Inactive' : 'Active',
+    'grace: derived status matches expiry state'
+);
+expect(
+    My_IAPSNJ_Schema::is_active_state( 'Regular', $today ),
+    true,
+    'paid through today is in good standing'
+);
+expect(
+    My_IAPSNJ_Schema::active_cutoff(),
+    $today,
+    'grace 0 cutoff is today'
+);
+
+// Backfill must not expire a contact still tagged Member-Active.
+expect(
+    My_IAPSNJ_Crm_Fields::backfill_defers_expiry( [ 'member-active' ], 'Inactive' ),
+    true,
+    'Member-Active + Inactive is left to the expiry job'
+);
+expect(
+    My_IAPSNJ_Crm_Fields::backfill_defers_expiry( [ 'former-member' ], 'Inactive' ),
+    false,
+    'Former Member without Member-Active is not deferred'
+);
+expect(
+    My_IAPSNJ_Crm_Fields::backfill_defers_expiry( [ 'member-active' ], 'Active' ),
+    false,
+    'still in good standing is not an expiry deferral'
+);
+
+// PMPro DATETIME predicate must be strict-mode safe.
+$pred = My_IAPSNJ_Crm_Fields::pmpro_date_predicate( 'startdate' );
+expect( strpos( $pred, "<> ''" ) === false && strpos( $pred, "!= ''" ) === false, true, 'predicate does not compare DATETIME with empty string' );
+expect( strpos( $pred, "`startdate` IS NOT NULL AND `startdate` > '1000-01-01'" ) !== false, true, 'predicate uses IS NOT NULL and a real date floor' );
+expect( My_IAPSNJ_Crm_Fields::pmpro_date_predicate( 'timestamp' ), "`timestamp` IS NOT NULL AND `timestamp` > '1000-01-01'", 'timestamp column is quoted' );
 
 if ( $fail ) {
     fwrite( STDERR, "{$fail} failure(s)\n" );

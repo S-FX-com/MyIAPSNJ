@@ -23,6 +23,9 @@ class My_IAPSNJ_Crm_Fields {
     /** @var bool Guard against status ↔ tag sync looping. */
     private static bool $syncing = false;
 
+    /** @var string Last PMPro join-date SQL error, '' when the last lookup succeeded. */
+    private static string $join_sql_error = '';
+
     const TAG_OBJECT = 'FluentCrm\\App\\Models\\Tag';
 
     public static function register_hooks(): void {
@@ -177,8 +180,10 @@ class My_IAPSNJ_Crm_Fields {
             return My_IAPSNJ_Schema::STATUS_LIFETIME;
         }
         $pt = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_PAID_THROUGH ] ?? '' );
-        // Good standing is paid_through + grace, or Honorary. A leftover
-        // Member-Active tag does not keep a lapsed member Active.
+        // Same good-standing test as the daily expiry job:
+        // My_IAPSNJ_Schema::is_active_state() (paid_through >= today minus
+        // expiry_grace_days, or Honorary). A leftover Member-Active tag
+        // does not keep a lapsed member Active.
         if ( $type !== '' && My_IAPSNJ_Schema::is_active_state( $type, $pt ) ) {
             return My_IAPSNJ_Schema::STATUS_ACTIVE;
         }
@@ -186,6 +191,18 @@ class My_IAPSNJ_Crm_Fields {
             return My_IAPSNJ_Schema::STATUS_INACTIVE;
         }
         return '';
+    }
+
+    /**
+     * The one-time backfill must not expire anyone. A contact still tagged
+     * Member-Active whose derived status is Inactive is left for the daily
+     * expiry job (grace handling and the Member-Active tag-removed events).
+     *
+     * @param string[] $tags
+     */
+    public static function backfill_defers_expiry( array $tags, string $want_status ): bool {
+        return $want_status === My_IAPSNJ_Schema::STATUS_INACTIVE
+            && in_array( My_IAPSNJ_Schema::TAG_ACTIVE, $tags, true );
     }
 
     public static function is_deceased( Subscriber $subscriber, ?array $custom = null, ?array $tags = null ): bool {
@@ -303,7 +320,7 @@ class My_IAPSNJ_Crm_Fields {
      *
      * @return array{checked:int,changed:int,deceased:int,samples:string[],rows:array}
      */
-    public static function reconcile_statuses( bool $dry = false, bool $silent = false ): array {
+    public static function reconcile_statuses( bool $dry = false, bool $silent = false, bool $defer_expiry = false ): array {
         $report = [ 'checked' => 0, 'changed' => 0, 'deceased' => 0, 'samples' => [], 'rows' => [] ];
         $ids    = self::status_candidate_ids();
         foreach ( $ids as $sid ) {
@@ -316,6 +333,9 @@ class My_IAPSNJ_Crm_Fields {
             $tags   = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
             $want   = self::derive_status( $custom, $tags );
             $have = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '' );
+            if ( $defer_expiry && self::backfill_defers_expiry( $tags, $want ) ) {
+                continue;
+            }
             if ( $want === '' ) {
                 $stale = in_array( $have, [ My_IAPSNJ_Schema::STATUS_ACTIVE, My_IAPSNJ_Schema::STATUS_INACTIVE, My_IAPSNJ_Schema::STATUS_LIFETIME ], true );
                 $drop  = array_values( array_intersect( [ My_IAPSNJ_Schema::TAG_ACTIVE, My_IAPSNJ_Schema::TAG_FORMER, My_IAPSNJ_Schema::TAG_LIFETIME ], $tags ) );
@@ -532,6 +552,9 @@ class My_IAPSNJ_Crm_Fields {
     public static function proposed_join_date( Subscriber $subscriber, string $fallback = '' ): array {
         $user_id = (int) $subscriber->user_id;
         $pmpro   = self::pmpro_join_date( $user_id );
+        if ( ! empty( $pmpro['error'] ) ) {
+            return [ 'date' => '', 'source' => '', 'error' => $pmpro['error'] ];
+        }
         if ( $pmpro['date'] !== '' ) {
             return $pmpro;
         }
@@ -572,6 +595,9 @@ class My_IAPSNJ_Crm_Fields {
             return [ 'action' => '', 'old' => $old, 'new' => $normalized, 'source' => 'stored' ];
         }
         $proposed = self::proposed_join_date( $subscriber );
+        if ( ! empty( $proposed['error'] ) ) {
+            return [ 'action' => 'error', 'old' => $old, 'new' => '', 'source' => '', 'error' => $proposed['error'] ];
+        }
         if ( $proposed['date'] === '' ) {
             return [ 'action' => $dupes ? 'dedupe' : '', 'old' => $old, 'new' => '', 'source' => '' ];
         }
@@ -579,38 +605,67 @@ class My_IAPSNJ_Crm_Fields {
     }
 
     /**
-     * @return array{date:string,source:string}
+     * Strict-mode-safe predicate for a PMPro DATETIME column. Comparing a
+     * DATETIME with '' raises "Incorrect DATETIME value" and the query
+     * returns nothing.
+     */
+    public static function pmpro_date_predicate( string $column ): string {
+        $column = preg_replace( '/[^a-zA-Z0-9_]/', '', $column );
+        return "`{$column}` IS NOT NULL AND `{$column}` > '1000-01-01'";
+    }
+
+    public static function join_sql_error(): string {
+        return self::$join_sql_error;
+    }
+
+    /**
+     * Earliest pmpro_memberships_users.startdate, else earliest successful
+     * pmpro_membership_orders.timestamp. Does not pick the earlier of the two
+     * when a start date exists.
+     *
+     * @return array{date:string,source:string,error:string}
      */
     public static function pmpro_join_date( int $user_id ): array {
+        self::$join_sql_error = '';
+        $empty = [ 'date' => '', 'source' => '', 'error' => '' ];
         if ( $user_id <= 0 || ! My_IAPSNJ_Migration::tables_exist() ) {
-            return [ 'date' => '', 'source' => '' ];
+            return $empty;
         }
         global $wpdb;
         $t = My_IAPSNJ_Migration::tables();
+        $start_ok = self::pmpro_date_predicate( 'startdate' );
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        $start = (string) $wpdb->get_var( $wpdb->prepare(
-            "SELECT MIN(startdate) FROM `{$t['mu']}` WHERE user_id = %d AND startdate IS NOT NULL AND startdate <> '' AND startdate NOT LIKE '0000-00-00%%'",
+        $start = $wpdb->get_var( $wpdb->prepare(
+            "SELECT MIN(startdate) FROM `{$t['mu']}` WHERE user_id = %d AND {$start_ok}",
             $user_id
         ) );
-        $start_ymd = self::pmpro_datetime_ymd( $start );
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        $order = (string) $wpdb->get_var( $wpdb->prepare(
-            "SELECT MIN(`timestamp`) FROM `{$t['orders']}` WHERE user_id = %d AND status = 'success' AND `timestamp` IS NOT NULL AND `timestamp` <> '' AND `timestamp` NOT LIKE '0000-00-00%%'",
-            $user_id
-        ) );
-        $order_ymd = self::pmpro_datetime_ymd( $order );
-        if ( $start_ymd !== '' && $order_ymd !== '' ) {
-            return strcmp( $start_ymd, $order_ymd ) <= 0
-                ? [ 'date' => $start_ymd, 'source' => 'pmpro_start' ]
-                : [ 'date' => $order_ymd, 'source' => 'pmpro_order' ];
+        if ( $wpdb->last_error !== '' ) {
+            self::$join_sql_error = $wpdb->last_error;
+            error_log( 'My IAPSNJ: PMPro start-date lookup failed: ' . $wpdb->last_error );
+            $empty['error'] = self::$join_sql_error;
+            return $empty;
         }
+        $start_ymd = self::pmpro_datetime_ymd( (string) $start );
         if ( $start_ymd !== '' ) {
-            return [ 'date' => $start_ymd, 'source' => 'pmpro_start' ];
+            return [ 'date' => $start_ymd, 'source' => 'pmpro_start', 'error' => '' ];
         }
+        $order_ok = self::pmpro_date_predicate( 'timestamp' );
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $order = $wpdb->get_var( $wpdb->prepare(
+            "SELECT MIN(`timestamp`) FROM `{$t['orders']}` WHERE user_id = %d AND status = 'success' AND {$order_ok}",
+            $user_id
+        ) );
+        if ( $wpdb->last_error !== '' ) {
+            self::$join_sql_error = $wpdb->last_error;
+            error_log( 'My IAPSNJ: PMPro order-date lookup failed: ' . $wpdb->last_error );
+            $empty['error'] = self::$join_sql_error;
+            return $empty;
+        }
+        $order_ymd = self::pmpro_datetime_ymd( (string) $order );
         if ( $order_ymd !== '' ) {
-            return [ 'date' => $order_ymd, 'source' => 'pmpro_order' ];
+            return [ 'date' => $order_ymd, 'source' => 'pmpro_order', 'error' => '' ];
         }
-        return [ 'date' => '', 'source' => '' ];
+        return $empty;
     }
 
     public static function fluentcart_first_paid_date( Subscriber $subscriber ): string {
@@ -1006,6 +1061,7 @@ class My_IAPSNJ_Crm_Fields {
             'member_type'     => 0,
             'member_type_pmpro' => 0,
             'member_status'   => 0,
+            'left_to_expiry'  => 0,
             'unmapped_levels' => 0,
             'no_join_source'  => 0,
         ];
@@ -1035,6 +1091,9 @@ class My_IAPSNJ_Crm_Fields {
             }
 
             $join = self::plan_join_date( $subscriber );
+            if ( $join['action'] === 'error' ) {
+                return [ 'error' => 'Join Date PMPro lookup failed: ' . ( $join['error'] ?? self::join_sql_error() ), 'dry' => ! $apply ];
+            }
             if ( $join['action'] === 'fill' ) {
                 $changes[] = [ 'contact_id' => $sid, 'email' => $email, 'field' => 'join_date', 'old' => $join['old'], 'new' => $join['new'], 'reason' => 'fill from ' . $join['source'] ];
                 $counts['join_date']++;
@@ -1077,6 +1136,11 @@ class My_IAPSNJ_Crm_Fields {
             $tags = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
             $want_status = self::derive_status( $custom, $tags );
             $have_status = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '' );
+            if ( self::backfill_defers_expiry( $tags, $want_status ) ) {
+                $changes[] = [ 'contact_id' => $sid, 'email' => $email, 'field' => 'member_status', 'old' => $have_status, 'new' => $have_status, 'reason' => 'left to expiry job' ];
+                $counts['left_to_expiry']++;
+                continue;
+            }
             $plan        = $want_status !== '' ? self::tags_for_status( $want_status ) : [ 'add' => [], 'remove' => [] ];
             $tag_add     = array_values( array_diff( $plan['add'], $tags ) );
             $tag_drop    = array_values( array_intersect( $plan['remove'], $tags ) );
@@ -1120,6 +1184,9 @@ class My_IAPSNJ_Crm_Fields {
             if ( $c['new'] === '' && strpos( $c['reason'], 'unmapped' ) === 0 ) {
                 continue;
             }
+            if ( (string) $c['reason'] === 'left to expiry job' ) {
+                continue;
+            }
             $sid = (int) $c['contact_id'];
             $rollback['fields'][] = [
                 'subscriber_id' => $sid,
@@ -1148,6 +1215,9 @@ class My_IAPSNJ_Crm_Fields {
             if ( $c['new'] === '' && strpos( (string) $c['reason'], 'unmapped' ) === 0 ) {
                 continue;
             }
+            if ( (string) $c['reason'] === 'left to expiry job' ) {
+                continue;
+            }
             if ( $c['field'] === 'join_date' && $c['new'] === '' ) {
                 self::write_meta( $sid, 'join_date', '' );
                 continue;
@@ -1155,7 +1225,7 @@ class My_IAPSNJ_Crm_Fields {
             self::write_meta( $sid, (string) $c['field'], (string) $c['new'] );
         }
         // Status/tag drift: silent so Former Member automations do not fire.
-        $status = self::reconcile_statuses( false, true );
+        $status = self::reconcile_statuses( false, true, true );
         $report['status_reconcile'] = [ 'changed' => $status['changed'], 'deceased' => $status['deceased'] ];
         return $report;
     }

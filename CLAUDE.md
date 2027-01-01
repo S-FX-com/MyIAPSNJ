@@ -26,7 +26,7 @@ schema, runbook, automations, forms, UAT matrix, what is not in git).
   (`My_IAPSNJ_Schema::membership_field_slugs()`). `member_status` is derived
   from tags + `paid_through` + `member_type` (`My_IAPSNJ_Crm_Fields`);
   Deceased is manual and wins. Group merge and removal of `expiration_date`
-  / `legacy_pmpro_level` run only via `wp iapsnj membership-schema --apply`,
+  / `legacy_pmpro_level` run only via `wp iapsnj membership_schema --apply`,
   never on plugin update.
 - The membership application is collected **on the FluentCart checkout page**
   (hooks `fluent_cart/before_payment_methods`, `checkout/validate_data`,
