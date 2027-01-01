@@ -412,12 +412,12 @@ wp iapsnj offline-label --label="Pay by Check" [--instructions="…"]
 wp iapsnj phones [--dry-run]
 wp iapsnj capitalize [--dry-run]
 wp iapsnj member-numbers [--dry-run]
-wp iapsnj membership-schema [--apply] [--dir=<path>]
-wp iapsnj membership-backfill [--apply] [--dir=<path>] [--level-map=…]
-wp iapsnj membership-rollback --file=<path> [--apply]
+wp iapsnj membership_schema [--apply] [--dir=<path>]
+wp iapsnj membership_backfill [--apply] [--dir=<path>] [--level-map=…]
+wp iapsnj membership_rollback --file=<path> [--apply]
 ```
 
-`membership-schema` and `membership-backfill` are a dry run unless `--apply`
+`membership_schema` and `membership_backfill` are a dry run unless `--apply`
 is passed. Each run writes a CSV of proposed changes; apply also writes a
 rollback JSON. Schema apply exports `expiration_date` and
 `legacy_pmpro_level` before removing them. These commands do not run on

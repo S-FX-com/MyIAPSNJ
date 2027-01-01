@@ -14,9 +14,9 @@
  *   wp iapsnj reconcile
  *   wp iapsnj crm-schema [--years=<from-to>]
  *   wp iapsnj expire [--dry-run] [--limit=<n>]
- *   wp iapsnj membership-schema [--apply] [--dir=<path>]
- *   wp iapsnj membership-backfill [--apply] [--dir=<path>] [--level-map=<map>]
- *   wp iapsnj membership-rollback --file=<path> [--apply]
+ *   wp iapsnj membership_schema [--apply] [--dir=<path>]
+ *   wp iapsnj membership_backfill [--apply] [--dir=<path>] [--level-map=<map>]
+ *   wp iapsnj membership_rollback --file=<path> [--apply]
  *   wp iapsnj offline-label --label=<text> [--instructions=<html>]
  *
  * Every migrate step supports --dry-run and prints a reviewable report; the
@@ -371,6 +371,7 @@ class My_IAPSNJ_CLI {
             (int) $c['unmapped_levels'],
             (int) $c['no_join_source']
         ) );
+        WP_CLI::log( sprintf( 'Left to expiry job (still Member-Active, not expired by this backfill): %d', (int) ( $c['left_to_expiry'] ?? 0 ) ) );
         WP_CLI::log( sprintf(
             'Member-number dry count: fill %d, replace %d, unlinked %d',
             (int) $r['numbers']['filled'],
