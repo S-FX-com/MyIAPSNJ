@@ -345,8 +345,8 @@ class My_IAPSNJ_CLI {
      * the rollback file.
      *
      * [--level-map=<map>]
-     * : PMPro level id → member type, e.g. "1:Regular,4:Associate,2:Lifetime,6:Honorary".
-     * When omitted, types are guessed from the PMPro level names.
+     * : Optional override of the built-in PMPro map
+     * 1:Regular,2:Lifetime,4:Associate,6:Honorary.
      */
     public function membership_backfill( $args, $assoc ) {
         $apply = ! empty( $assoc['apply'] );

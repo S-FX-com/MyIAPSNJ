@@ -21,6 +21,9 @@ final class My_IAPSNJ_Schema {
     const TAG_ABANDONED        = 'checkout-abandoned';
     const TAG_HONORARY         = 'honorary';
     const TAG_LIFETIME         = 'lifetime';
+    // Older live tag. Status derivation treats it as Lifetime; the plugin
+    // never attaches or removes it. The managed Lifetime tag is TAG_LIFETIME.
+    const TAG_LIFETIME_MEMBER  = 'lifetime-member';
     const TAG_CARDS_SUFFIX     = 'cards';               // 2026cards → "2026 Cards": membership card mailed (Reports → Freshly Paid)
     // Status tag: present while the membership is in good standing (paid
     // through today or later, or comped). Added on payment, removed by the
@@ -115,6 +118,36 @@ final class My_IAPSNJ_Schema {
      */
     public static function retired_membership_fields(): array {
         return [ self::FIELD_EXPIRATION, self::FIELD_LEGACY_LEVEL ];
+    }
+
+    /**
+     * Live PMPro level id → member type on iapsnj.org. Used by the
+     * membership backfill when --level-map is omitted.
+     *
+     *   1 Regular Member
+     *   2 Lifetime Member (LEO retirees only)
+     *   4 Associate Member
+     *   6 Honorary
+     *
+     * @return array<int,string>
+     */
+    public static function default_pmpro_level_map(): array {
+        return [
+            1 => self::TYPE_REGULAR,
+            2 => self::TYPE_LIFETIME,
+            4 => self::TYPE_ASSOCIATE,
+            6 => self::TYPE_HONORARY,
+        ];
+    }
+
+    /**
+     * Either live Lifetime tag counts when deriving status.
+     *
+     * @param string[] $tags
+     */
+    public static function has_lifetime_tag( array $tags ): bool {
+        return in_array( self::TAG_LIFETIME, $tags, true )
+            || in_array( self::TAG_LIFETIME_MEMBER, $tags, true );
     }
 
     public static function member_type_rank( string $type ): int {
@@ -623,6 +656,10 @@ final class My_IAPSNJ_Schema {
             $title = (string) $tag->title;
             if ( self::year_from_paid_slug( $slug ) || isset( $statics[ $slug ] ) ) {
                 $out[] = $slug;
+            } elseif ( $slug === self::TAG_LIFETIME_MEMBER || $title === 'Lifetime Member' ) {
+                // Keep the legacy slug so derivation can see it; do not
+                // rewrite it to TAG_LIFETIME (that tag is attached separately).
+                $out[] = self::TAG_LIFETIME_MEMBER;
             } elseif ( isset( $by_title[ $title ] ) ) {
                 $out[] = $by_title[ $title ];
             }

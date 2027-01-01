@@ -17,10 +17,10 @@ in `includes/class-schema.php`.
 | `Payment-Pending-Check` | `payment-pending-check` | `order_placed_offline` (check chosen at checkout) | `order_paid` | Treasurer follow-up; Payments → Open Invoices screen |
 | `Checkout-Abandoned` | `checkout-abandoned` | email typed at the FluentCart checkout (`checkout/form_data_changed`) | `order_placed_offline`, `order_paid` | Checkout started, no payment — the follow-up list that did not exist before |
 | `Honorary` | `honorary` | migration (`migrate_comped`) / admin by hand | admin | Comped; **excluded from every dues automation** |
-| `Lifetime` | `lifetime` | migration (`migrate_comped`), Lifetime product paid, daily status reconcile | admin | Comped; **excluded from every dues automation** |
+| `Lifetime` | `lifetime` | migration (`migrate_comped`), Lifetime product paid, daily status reconcile | admin | Comped; **excluded from every dues automation**. This is the tag the plugin manages. The older live tag `lifetime-member` (“Lifetime Member”) also counts as Lifetime when deriving status; the plugin never attaches or removes it. |
+| `Deceased` | `deceased` | **manual only** (status or tag; the other is synced) | manual only | Already on the live site (id 17). Reused; never duplicated. Wins over every other status. |
 | `Member-Active` | `member-active` | `order_paid` / `renewal_paid`, daily expiry job (`wp iapsnj expire`), Membership → Overview → Lapsed → *Apply now* | daily expiry job when `paid_through` (+ grace days) is past; full refund that leaves the contact lapsed; marking Deceased | **Status**, not history: present while in good standing (or comped). Drives the WordPress role (Settings → Config → Roles) and is the tag to key "membership expired" automations on (Tag Removed). |
 | `Former Member` | `former-member` (or an existing tag with that title) | daily expiry / status reconcile when a membership lapses | payment / reactivation | Lapsed member. Kept in step with `member_status` = Inactive. |
-| `Deceased` | `deceased` | **manual only** (status or tag; the other is synced) | manual only | Wins over every other status. Automation never sets, clears, reactivates or expires a deceased contact. |
 
 Honorary is **never a product**: it is admin-assigned (tag + `member_type`).
 
@@ -156,7 +156,7 @@ Honorary has no status of its own: a living Honorary member is Active.
 
 ## PMPro level → member type (former-member backfill)
 
-Used only when `member_type` is empty and the contact has no paid FluentCart membership order. The map is guessed from `pmpro_membership_levels.name` (honor → Honorary, life → Lifetime, assoc → Associate, else Regular) unless `--level-map` is passed. Deleted level ids with no name are **unmapped**: the CSV flags them and the type is left empty.
+Used only when `member_type` is empty and the contact has no paid FluentCart membership order. Built-in map (live PMPro levels): `1:Regular` (Regular Member), `2:Lifetime` (Lifetime Member, LEO retirees only), `4:Associate` (Associate Member), `6:Honorary`. `--level-map` overrides individual ids. Any other level id is **unmapped**: the CSV flags it and the type is left empty.
 
 ## One-time WP-CLI (dry run by default)
 

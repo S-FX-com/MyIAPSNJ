@@ -173,7 +173,7 @@ class My_IAPSNJ_Crm_Fields {
             return My_IAPSNJ_Schema::STATUS_DECEASED;
         }
         $type = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_TYPE ] ?? '' );
-        if ( $type === My_IAPSNJ_Schema::TYPE_LIFETIME || in_array( My_IAPSNJ_Schema::TAG_LIFETIME, $tags, true ) ) {
+        if ( $type === My_IAPSNJ_Schema::TYPE_LIFETIME || My_IAPSNJ_Schema::has_lifetime_tag( $tags ) ) {
             return My_IAPSNJ_Schema::STATUS_LIFETIME;
         }
         $pt = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_PAID_THROUGH ] ?? '' );
@@ -470,6 +470,10 @@ class My_IAPSNJ_Crm_Fields {
             My_IAPSNJ_Schema::TAG_DECEASED,
             My_IAPSNJ_Schema::TAG_HONORARY,
         ] ) );
+        $legacy_lifetime = \FluentCrm\App\Models\Tag::where( 'slug', My_IAPSNJ_Schema::TAG_LIFETIME_MEMBER )->first();
+        if ( $legacy_lifetime ) {
+            $tag_ids[] = (int) $legacy_lifetime->id;
+        }
         if ( $tag_ids ) {
             $in = implode( ',', array_map( 'intval', $tag_ids ) );
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared
@@ -953,7 +957,13 @@ class My_IAPSNJ_Crm_Fields {
             ] );
         }
 
-        $level_map = My_IAPSNJ_Migration::level_map( [ 'level_map' => $args['level_map'] ?? [] ] );
+        $level_map = My_IAPSNJ_Schema::default_pmpro_level_map();
+        foreach ( (array) ( $args['level_map'] ?? [] ) as $id => $type ) {
+            $type = My_IAPSNJ_Migration::normalize_type( (string) $type );
+            if ( (int) $id > 0 && $type !== '' ) {
+                $level_map[ (int) $id ] = $type;
+            }
+        }
         $changes   = [];
         $counts    = [
             'member_number'   => 0,
@@ -1053,7 +1063,7 @@ class My_IAPSNJ_Crm_Fields {
             'level_map' => $level_map,
             'levels'    => My_IAPSNJ_Migration::tables_exist() ? My_IAPSNJ_Migration::levels() : [],
             'unmapped'  => $unmapped,
-            'note'      => 'Guessed from PMPro level names unless --level-map was passed. Unmapped ids are deleted levels with no name.',
+            'note'      => 'Built-in map 1:Regular, 2:Lifetime, 4:Associate, 6:Honorary unless --level-map overrides an id. Unmapped ids are levels outside that map.',
         ], JSON_PRETTY_PRINT ) );
 
         $report = [
