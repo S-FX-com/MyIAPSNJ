@@ -177,10 +177,9 @@ class My_IAPSNJ_Crm_Fields {
             return My_IAPSNJ_Schema::STATUS_LIFETIME;
         }
         $pt = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_PAID_THROUGH ] ?? '' );
+        // Good standing is paid_through + grace, or Honorary. A leftover
+        // Member-Active tag does not keep a lapsed member Active.
         if ( $type !== '' && My_IAPSNJ_Schema::is_active_state( $type, $pt ) ) {
-            return My_IAPSNJ_Schema::STATUS_ACTIVE;
-        }
-        if ( in_array( My_IAPSNJ_Schema::TAG_ACTIVE, $tags, true ) && $type !== '' ) {
             return My_IAPSNJ_Schema::STATUS_ACTIVE;
         }
         if ( $type !== '' || in_array( My_IAPSNJ_Schema::TAG_FORMER, $tags, true ) ) {
@@ -252,10 +251,26 @@ class My_IAPSNJ_Crm_Fields {
             $tags   = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
             $want   = self::derive_status( $custom, $tags );
             $out['status'] = $want;
+            $have = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '' );
             if ( $want === '' ) {
+                // Refund of a first payment restores an empty member_type.
+                // Clear a derived status the payment wrote; never clear Deceased.
+                if ( in_array( $have, [ My_IAPSNJ_Schema::STATUS_ACTIVE, My_IAPSNJ_Schema::STATUS_INACTIVE, My_IAPSNJ_Schema::STATUS_LIFETIME ], true ) ) {
+                    if ( $silent ) {
+                        self::write_meta( (int) $subscriber->id, My_IAPSNJ_Schema::FIELD_MEMBER_STATUS, '' );
+                    } else {
+                        My_IAPSNJ_Schema::set_fields( $subscriber, [ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS => '' ] );
+                    }
+                    $out['status_changed'] = true;
+                }
+                foreach ( [ My_IAPSNJ_Schema::TAG_ACTIVE, My_IAPSNJ_Schema::TAG_FORMER, My_IAPSNJ_Schema::TAG_LIFETIME ] as $slug ) {
+                    if ( in_array( $slug, $tags, true ) ) {
+                        self::remove_tag( $subscriber, $slug, $silent );
+                        $out['tags_removed'][] = $slug;
+                    }
+                }
                 return $out;
             }
-            $have = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '' );
             if ( $have !== $want ) {
                 if ( $silent ) {
                     self::write_meta( (int) $subscriber->id, My_IAPSNJ_Schema::FIELD_MEMBER_STATUS, $want );
@@ -300,13 +315,32 @@ class My_IAPSNJ_Crm_Fields {
             $custom = $subscriber->custom_fields();
             $tags   = My_IAPSNJ_Schema::managed_tag_slugs( $subscriber );
             $want   = self::derive_status( $custom, $tags );
+            $have = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '' );
             if ( $want === '' ) {
+                $stale = in_array( $have, [ My_IAPSNJ_Schema::STATUS_ACTIVE, My_IAPSNJ_Schema::STATUS_INACTIVE, My_IAPSNJ_Schema::STATUS_LIFETIME ], true );
+                $drop  = array_values( array_intersect( [ My_IAPSNJ_Schema::TAG_ACTIVE, My_IAPSNJ_Schema::TAG_FORMER, My_IAPSNJ_Schema::TAG_LIFETIME ], $tags ) );
+                if ( ! $stale && ! $drop ) {
+                    continue;
+                }
+                $report['changed']++;
+                $report['rows'][] = [
+                    'contact_id' => $sid,
+                    'email'      => (string) $subscriber->email,
+                    'field'      => My_IAPSNJ_Schema::FIELD_MEMBER_STATUS,
+                    'old'        => $have,
+                    'new'        => '',
+                    'reason'     => 'no longer a member; clear derived status',
+                    'tags_add'   => '',
+                    'tags_drop'  => implode( ',', $drop ),
+                ];
+                if ( ! $dry ) {
+                    self::sync_status( $subscriber, $silent );
+                }
                 continue;
             }
             if ( $want === My_IAPSNJ_Schema::STATUS_DECEASED ) {
                 $report['deceased']++;
             }
-            $have = self::scalar( $custom[ My_IAPSNJ_Schema::FIELD_MEMBER_STATUS ] ?? '' );
             $plan = self::tags_for_status( $want );
             $add  = array_values( array_diff( $plan['add'], $tags ) );
             $drop = array_values( array_intersect( $plan['remove'], $tags ) );
